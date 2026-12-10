@@ -19,16 +19,20 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.http import KEY_HASS
 from homeassistant.helpers.typing import ConfigType
 
+from .capture import CaptureManager, valid_camera_entity
 from .const import (
     CARD_FILE,
     CONF_GROUPS,
     CONF_MIN_ELEVATION,
     CONF_TRACKED,
+    CONF_TRANSIT_RADIUS,
     DEFAULT_GROUPS,
     DEFAULT_MIN_ELEVATION,
     DEFAULT_TRACKED,
+    DEFAULT_TRANSIT_RADIUS,
     DOMAIN,
     TLE_RETRY_MINUTES,
+    URL_CAMERAS,
     URL_CATALOG,
     URL_EARTH,
     URL_FRONTEND,
@@ -69,6 +73,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(OrbitariumCatalogView())
     hass.http.register_view(OrbitariumSkyView())
     hass.http.register_view(OrbitariumEarthView())
+    hass.http.register_view(OrbitariumCamerasView())
     return True
 
 
@@ -78,11 +83,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     groups = options.get(CONF_GROUPS, DEFAULT_GROUPS)
     tracked = parse_tracked(options.get(CONF_TRACKED, DEFAULT_TRACKED))
     min_el = float(options.get(CONF_MIN_ELEVATION, DEFAULT_MIN_ELEVATION))
+    transit_radius = float(options.get(CONF_TRANSIT_RADIUS, DEFAULT_TRANSIT_RADIUS))
 
     data = OrbitariumData(hass, groups, tracked)
     await data.async_load()
 
-    coordinator = OrbitariumCoordinator(hass, entry, data, min_el)
+    coordinator = OrbitariumCoordinator(hass, entry, data, min_el, transit_radius)
     hass.data[DOMAIN]["data"] = data
     hass.data[DOMAIN][entry.entry_id] = coordinator
 
@@ -110,6 +116,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await coordinator.async_config_entry_first_refresh()
+    captures = CaptureManager(hass, coordinator)
+    await captures.async_setup()
+    hass.data[DOMAIN]["captures"] = captures
+
+    async def _cleanup(_now=None) -> None:
+        await captures.async_cleanup()
+
+    entry.async_on_unload(async_track_time_interval(hass, _cleanup, timedelta(days=1)))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
@@ -125,6 +139,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unloaded:
         hass.data[DOMAIN].pop(entry.entry_id, None)
         hass.data[DOMAIN].pop("data", None)
+        captures: CaptureManager | None = hass.data[DOMAIN].pop("captures", None)
+        if captures is not None:
+            await captures.async_unload()
     return unloaded
 
 
@@ -187,3 +204,51 @@ class OrbitariumEarthView(HomeAssistantView):
         if path is None:
             return web.json_response({"error": "Earth image not downloaded yet"}, status=503)
         return web.FileResponse(path, headers={"Cache-Control": "private, max-age=86400"})
+
+
+class OrbitariumCamerasView(HomeAssistantView):
+    """Camera calibrations for the overlay: read by every user, changed by admins only."""
+
+    url = URL_CAMERAS
+    name = "api:orbitarium:cameras"
+    requires_auth = True
+
+    @callback
+    def get(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app[KEY_HASS]
+        captures: CaptureManager | None = hass.data.get(DOMAIN, {}).get("captures")
+        if captures is None:
+            return web.json_response({"error": "Orbitarium is not configured"}, status=404)
+        nxt = captures.next_plan()
+        return web.json_response({
+            "cameras": captures.cameras,
+            "next_capture": {
+                "camera": nxt.camera, "satellite": nxt.satellite, "start": nxt.start, "end": nxt.end,
+            } if nxt else None,
+        })
+
+    async def post(self, request: web.Request) -> web.Response:
+        hass: HomeAssistant = request.app[KEY_HASS]
+        user = request.get("hass_user")
+        if user is None or not user.is_admin:
+            return web.json_response({"error": "Only administrators can change camera calibrations"}, status=403)
+        captures: CaptureManager | None = hass.data.get(DOMAIN, {}).get("captures")
+        if captures is None:
+            return web.json_response({"error": "Orbitarium is not configured"}, status=404)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Invalid request"}, status=400)
+        entity_id = body.get("entity_id")
+        if not valid_camera_entity(entity_id):
+            return web.json_response({"error": "entity_id must be a camera entity"}, status=400)
+        if body.get("delete"):
+            await captures.async_remove_camera(entity_id)
+            return web.json_response({"ok": True})
+        try:
+            cal = await captures.async_set_camera(entity_id, body)
+        except (TypeError, ValueError) as err:
+            return web.json_response({"error": str(err)}, status=400)
+        return web.json_response({"ok": True, "calibration": cal})

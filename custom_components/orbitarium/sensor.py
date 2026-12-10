@@ -11,10 +11,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SIGNAL_CATALOG_UPDATED
+from .const import DOMAIN, SIGNAL_CAPTURE_UPDATED, SIGNAL_CATALOG_UPDATED
 from .coordinator import OrbitariumCoordinator
 from .entity import OrbitariumEntity, satellite_name
 from .orbit import Pass, compass
+from .transit import Transit
 
 
 def _dt(ts: float | None) -> datetime | None:
@@ -37,6 +38,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     ]
     for norad in coordinator.sky_data.tracked:
         entities.append(PassSensor(coordinator, entry, norad))
+        entities.append(TransitSensor(coordinator, entry, norad))
+    entities.append(CaptureSensor(coordinator, entry))
     async_add_entities(entities)
 
 
@@ -190,4 +193,112 @@ class PassSensor(OrbitariumEntity, SensorEntity):
             for x in self.coordinator.data.passes.get(self._norad, [])
             if x.visible
         ][:5]
+        return attrs
+
+
+class TransitSensor(OrbitariumEntity, SensorEntity):
+    """Next transit of a tracked satellite across the Sun or the Moon near home."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:moon-waning-crescent"
+    _attr_translation_key = "next_transit"
+
+    def __init__(self, coordinator: OrbitariumCoordinator, entry: ConfigEntry, norad: int) -> None:
+        super().__init__(coordinator, entry, f"transit_{norad}")
+        self._norad = norad
+        self._attr_translation_placeholders = {"satellite": satellite_name(coordinator, norad)}
+
+    def _upcoming(self) -> list[Transit]:
+        now = self.coordinator.data.computed_at
+        return [t for t in self.coordinator.data.transits.get(self._norad, []) if t.time > now - 30]
+
+    @property
+    def native_value(self) -> datetime | None:
+        events = self._upcoming()
+        return _dt(events[0].time) if events else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        events = self._upcoming()
+        attrs: dict[str, Any] = {
+            "norad_id": self._norad,
+            "satellite": self.coordinator.sky_data.name_of(self._norad),
+            "transit_radius_km": round(self.coordinator.transit_radius),
+            "computed_at": _iso(self.coordinator.data.transits_computed_at or None),
+        }
+        if events:
+            t = events[0]
+            attrs.update({
+                "body": t.body,
+                "transit_time": _iso(t.time),
+                "distance_km": t.distance_km,
+                "direction": t.direction,
+                "bearing": t.bearing,
+                "latitude": t.latitude,
+                "longitude": t.longitude,
+                "path_width_km": round(2 * t.half_width_km, 2),
+                "in_path": t.in_path,
+                "duration_seconds": t.duration_s,
+                "satellite_elevation": t.satellite_elevation,
+                "satellite_azimuth": t.satellite_azimuth,
+                "body_elevation": t.body_elevation,
+                "range_km": t.range_km,
+                "moon_illumination": t.body_illumination,
+                "track": t.track,
+            })
+        attrs["upcoming"] = [
+            {
+                "time": _iso(t.time),
+                "body": t.body,
+                "distance_km": t.distance_km,
+                "direction": t.direction,
+                "in_path": t.in_path,
+            }
+            for t in events[:6]
+        ]
+        return attrs
+
+
+class CaptureSensor(OrbitariumEntity, SensorEntity):
+    """Last automatic capture of a satellite crossing a calibrated camera."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:camera-iris"
+    _attr_translation_key = "last_capture"
+
+    def __init__(self, coordinator: OrbitariumCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "last_capture")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_CAPTURE_UPDATED, self._on_capture))
+
+    @callback
+    def _on_capture(self) -> None:
+        self.async_write_ha_state()
+
+    def _captures(self):
+        return self.hass.data.get(DOMAIN, {}).get("captures") if self.hass else None
+
+    @property
+    def native_value(self) -> datetime | None:
+        cap = self._captures()
+        if cap is None or not cap.last_capture:
+            return None
+        try:
+            return datetime.fromisoformat(cap.last_capture["time"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        cap = self._captures()
+        if cap is None:
+            return {}
+        attrs: dict[str, Any] = dict(cap.last_capture or {})
+        attrs["cameras"] = sorted(cap.cameras)
+        nxt = cap.next_plan()
+        attrs["next_capture"] = _iso(nxt.start) if nxt else None
+        attrs["next_capture_satellite"] = nxt.satellite if nxt else None
+        attrs["next_capture_camera"] = nxt.camera if nxt else None
         return attrs

@@ -19,7 +19,7 @@ import {
   planetPositions,
   isSunlit,
   bvToColor,
-} from "./orbitarium-core.js?v=1.6.0";
+} from "./orbitarium-core.js?v=1.7.0b1";
 import {
   KIND_DEBRIS,
   KIND_FLAT,
@@ -31,10 +31,12 @@ import {
   BODY_FACTS,
   bodyPicture,
   moonPhaseName,
-} from "./orbitarium-art.js?v=1.6.0";
-import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.6.0";
+} from "./orbitarium-art.js?v=1.7.0b1";
+import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.7.0b1";
+import { cleanCalibration, detectStars, fitCalibration, pinholeFrame, pinholeProject } from "./orbitarium-camera.js?v=1.7.0b1";
+import { drawTransitMap, transitEvents, transitView } from "./orbitarium-transit.js?v=1.7.0b1";
 
-const CARD_VERSION = "1.6.1";
+const CARD_VERSION = "1.7.0b1";
 const GOLD = "#d4af37";
 const WARP_STEPS = [-600, -120, -30, -5, 0, 1, 5, 30, 120, 600];
 const CARDINALS = [
@@ -57,6 +59,10 @@ const SHARED = {
   ecoChoice: undefined,
   ecoHardware: undefined,
   ecoJank: false,
+  cameras: null,
+  camerasAt: 0,
+  camerasLoading: false,
+  nextCapture: null,
 };
 
 async function apiGet(hass, path) {
@@ -262,6 +268,13 @@ const TOUR_SCENE_MS = 40000;
 const TOUR_DOME_DEG_S = 1.5;
 const TOUR_GLOBE_DEG_S = 4;
 
+// camera overlay
+const CAMERA_ENTITY_RE = /^camera\.[a-z0-9_]+$/;
+const CAMERA_PROXY_RE = /^\/api\/camera_proxy\/camera\.[a-z0-9_]+\?/;
+const CAMERA_STAR_MAG = 4.0;
+// transits are shown in the HUD this far ahead
+const TRANSIT_HUD_MS = 7 * 86400 * 1000;
+
 const COMPASS_DEG = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
 
 /** leaf button choice stored in this browser: "eco", "full" or null (not set) */
@@ -330,8 +343,14 @@ class OrbitariumCard extends HTMLElement {
       performance: "auto",
       show_passes: true,
       screensaver: 0,
+      camera: null,
+      camera_refresh: 2,
+      show_transits: true,
       ...config,
     };
+    // only a camera entity id is accepted, everything else is ignored
+    if (!(typeof this._config.camera === "string" && CAMERA_ENTITY_RE.test(this._config.camera))) this._config.camera = null;
+    this._config.camera_refresh = clamp(Number(this._config.camera_refresh) || 2, 1, 60);
     this._fixedHeight = config.height !== undefined && config.height !== null && config.height !== "";
     if (this._view) this._resetView();
     this._applyEco();
@@ -403,7 +422,9 @@ class OrbitariumCard extends HTMLElement {
 
   _resetView() {
     const c = this._config || {};
-    if (c.view === "horizon") {
+    if (c.view === "camera" && c.camera) {
+      this._view = { mode: "camera" };
+    } else if (c.view === "horizon") {
       this._view = { az: Number(c.azimuth ?? 180), alt: 12, fov: 110, mode: "horizon" };
     } else if (c.view === "globe") {
       this._view = this._globeView();
@@ -447,6 +468,25 @@ class OrbitariumCard extends HTMLElement {
         .stats b { color: ${GOLD}; font-weight: 600; }
         .bottom { bottom: 0; padding: 8px 10px 10px; pointer-events: none; transition: opacity 0.8s ease; }
         .stats .pass { color: #ffd678; }
+        .stats .transit { color: #ffcf6b; pointer-events: auto; cursor: pointer; text-decoration: underline dotted rgba(255,207,107,0.6); text-underline-offset: 3px; }
+        .stats .transit.moon { color: #c8d6ff; text-decoration-color: rgba(200,214,255,0.6); }
+        .stats .cam { color: #9fd3a8; }
+        .info .maplink { margin-top: 6px; }
+        .info .maplink a { color: #ffd678; }
+        .stats .cam.off { color: #e0a070; }
+        .calib { position: absolute; right: 10px; bottom: 82px; width: min(300px, calc(100% - 20px)); box-sizing: border-box; display: none;
+                 background: rgba(10,13,22,0.92); border: 1px solid rgba(212,175,55,0.5); border-radius: 12px; padding: 10px 12px;
+                 color: #ece4c8; font-size: 12px; line-height: 1.5; pointer-events: auto; font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif); }
+        .calib.show { display: block; }
+        .calib .t { color: ${GOLD}; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+        .calib .vals { display: grid; grid-template-columns: auto 1fr auto auto; gap: 3px 6px; align-items: center; margin: 6px 0; font-variant-numeric: tabular-nums; }
+        .calib .vals span:nth-child(4n+1) { color: #9c947c; }
+        .calib .vals button { padding: 1px 7px; }
+        .calib .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .calib .st { margin-top: 6px; color: #d8cfb2; min-height: 1.4em; }
+        .calib .hint { color: #9c947c; font-size: 11px; }
+        button.calibbtn { display: none; }
+        .wrap.cam button.calibbtn { display: inline-flex; }
         canvas { transition: opacity 0.7s ease; }
         .wrap.tour .bottom, .wrap.tour .info { opacity: 0; pointer-events: none !important; }
         .wrap.tour canvas { cursor: default; }
@@ -520,6 +560,7 @@ class OrbitariumCard extends HTMLElement {
             <div class="stats"></div>
           </div>
           <div class="info"></div>
+          <div class="calib"></div>
           <div class="msg"></div>
           <div class="hud bottom">
             <div class="row chips"></div>
@@ -532,6 +573,7 @@ class OrbitariumCard extends HTMLElement {
               <button class="icon" data-act="night" title="Night sky (dark background)"><ha-icon icon="mdi:weather-night"></ha-icon></button>
               <button class="icon" data-act="zoomout" title="Zoom out"><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
               <button class="icon" data-act="zoomin" title="Zoom in"><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
+              <button class="icon calibbtn" data-act="calib" title="Calibrate the camera against the stars"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>
               <button class="icon eco" data-act="eco" title="Eco mode for this device"><ha-icon icon="mdi:leaf"></ha-icon></button>
               <button data-act="view" title="Switch view"><ha-icon icon="mdi:telescope"></ha-icon><span class="vlabel lbl"></span></button>
               <button class="icon" data-act="full" title="Fullscreen"><ha-icon icon="mdi:fullscreen"></ha-icon></button>
@@ -545,6 +587,7 @@ class OrbitariumCard extends HTMLElement {
       title: root.querySelector(".title"),
       clock: root.querySelector(".clock"),
       stats: root.querySelector(".stats"),
+      calib: root.querySelector(".calib"),
       chips: root.querySelector(".chips"),
       controls: root.querySelector(".controls"),
       warp: root.querySelector(".warp"),
@@ -569,8 +612,19 @@ class OrbitariumCard extends HTMLElement {
       this._lastInput = performance.now();
       this._onChip(ev);
     });
+    this._els.stats.addEventListener("click", (ev) => {
+      if (ev.target.closest(".transit")) {
+        this._lastInput = performance.now();
+        this._openTransit();
+      }
+    });
+    this._els.calib.addEventListener("click", (ev) => this._onCalib(ev));
     this._els.info.addEventListener("click", (ev) => {
       if (ev.target.classList.contains("close")) {
+        if (this._view.mode === "transit") {
+          this._closeTransit();
+          return;
+        }
         this._selected = null;
         this._renderInfo();
       }
@@ -850,6 +904,17 @@ class OrbitariumCard extends HTMLElement {
 
   _camera() {
     const v = this._view;
+    if (v.mode === "camera") {
+      const cal = this._camCal();
+      // the rest of the card reads direction and field of view from the view
+      v.az = cal.azimuth;
+      v.alt = cal.elevation;
+      v.fov = cal.fov;
+      const fr = pinholeFrame(cal);
+      const rect = this._camRect(cal.aspect);
+      return { pin: fr, rect, f: fr.f, r: fr.r, u: fr.u, scale: (fr.F * rect.w) / 2, cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2 };
+    }
+    if (v.mode === "transit") return { f: [0, 0, 1], r: [1, 0, 0], u: [0, 1, 0], scale: 1, cx: 0, cy: 0 };
     const az = v.az * DEG;
     const alt = v.alt * DEG;
     const f = [Math.sin(az) * Math.cos(alt), Math.cos(az) * Math.cos(alt), Math.sin(alt)];
@@ -862,6 +927,12 @@ class OrbitariumCard extends HTMLElement {
 
   /** project an ENU unit-ish vector; returns false if behind the camera */
   _project(e, n, up, cam, out) {
+    if (cam.pin) {
+      if (!pinholeProject(cam.pin, e, n, up, out)) return false;
+      out[0] = cam.rect.x + out[0] * cam.rect.w;
+      out[1] = cam.rect.y + out[1] * cam.rect.h;
+      return true;
+    }
     const len = Math.sqrt(e * e + n * n + up * up);
     const x = (e * cam.r[0] + n * cam.r[1] + up * cam.r[2]) / len;
     const y = (e * cam.u[0] + n * cam.u[1] + up * cam.u[2]) / len;
@@ -890,6 +961,13 @@ class OrbitariumCard extends HTMLElement {
     const cam = this._camera();
     this._lastCam = cam;
     const P = this._p || (this._p = new Float64Array(2));
+    if (this._view.mode === "transit") {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this._drawTransit(ctx);
+      this._updateHud(simMs, this._lastAbove || 0, this._lastVisible || 0, 0);
+      return;
+    }
+    const camMode = this._view.mode === "camera";
 
     // Sun (equatorial of date) -> ENU
     const sun = sunPosition(jd);
@@ -910,6 +988,9 @@ class OrbitariumCard extends HTMLElement {
       bg.addColorStop(1, "#010205");
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, this._w, this._h);
+    } else if (camMode) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this._drawCameraImage(ctx, cam, now);
     } else {
       const viewKey = `${this._w}x${this._h}|${this._view.az.toFixed(2)}|${this._view.alt.toFixed(2)}|${this._view.fov.toFixed(2)}|${this._forceNight ? 1 : 0}`;
       if (this._bgDirty || viewKey !== this._bgKey || now - (this._bgTime || 0) > (Math.abs(this._sim.warp) > 1 ? 250 : 5000)) {
@@ -925,7 +1006,7 @@ class OrbitariumCard extends HTMLElement {
     }
 
     const dark = sunAlt < -6;
-    const limMag = this._limitingMagnitude(globe ? -30 : skyAlt);
+    const limMag = camMode ? Math.min(CAMERA_STAR_MAG + 0.5, this._limitingMagnitude(-30)) : this._limitingMagnitude(globe ? -30 : skyAlt);
 
     // ---------------- globe ----------------
     if (globe) {
@@ -946,6 +1027,8 @@ class OrbitariumCard extends HTMLElement {
       ];
       if (this._showLines && this._config.show_constellations !== false) this._drawConstellations(ctx, cam, M, skyAlt);
       this._drawStars(ctx, cam, M, limMag, P);
+      this._lastM = M;
+      this._lastObs = { obs, jd };
     }
 
     // ---------------- solar system ----------------
@@ -969,6 +1052,8 @@ class OrbitariumCard extends HTMLElement {
       const counts = this._drawSatellites(ctx, cam, obs, sun.dir, dark, P, simMs, jd);
       above = counts[0];
       visible = counts[1];
+      this._lastAbove = above;
+      this._lastVisible = visible;
     }
     this._lastSimMs = simMs;
 
@@ -1136,7 +1221,14 @@ class OrbitariumCard extends HTMLElement {
       const rad = clamp(0.4 + rel * 0.36, 0.4, 3.6);
       const alphaIdx = clamp(Math.floor(rel * 1.4), 0, 5);
       ctx.fillStyle = sky.palette[sky.bucket[i]][alphaIdx];
-      if (rad < 1.0) {
+      if (cam.pin) {
+        // camera overlay: rings, so the real stars in the picture stay visible
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, rad + 3, 0, TWO_PI);
+        ctx.stroke();
+      } else if (rad < 1.0) {
         ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
       } else {
         if (m < 1.0) {
@@ -2260,6 +2352,10 @@ class OrbitariumCard extends HTMLElement {
     const tracked = this._cat ? [...this._cat.tracked].find((n) => this._catIndexOf(n) >= 0) : undefined;
     const scenes = ["dome", "globe", "horizon"];
     if (tracked !== undefined) scenes.splice(2, 0, "follow");
+    if (this._config.camera && this._camCalibrated()) scenes.push("camera");
+    if (this._view.mode === "transit") this._closeTransit();
+    this._calEdit = null;
+    this._renderCalib();
     this._tour = { scenes, idx: 0, since: now, last: now, scene: null, follow: tracked, saved: { ...this._view }, labels: this._showLabels };
     this._selected = null;
     this._renderInfo();
@@ -2283,7 +2379,8 @@ class OrbitariumCard extends HTMLElement {
       const p = (this._passes || [])[0];
       const az = p && p.from ? COMPASS_DEG[p.from] ?? 180 : Number(this._config.azimuth ?? 180);
       view = { az, alt: 14, fov: 110, mode: "horizon" };
-    } else view = { az: Number(this._config.azimuth ?? 180), alt: 90, fov: 182, mode: "dome" };
+    } else if (name === "camera") view = { mode: "camera" };
+    else view = { az: Number(this._config.azimuth ?? 180), alt: 90, fov: 182, mode: "dome" };
     const wrap = this._els.wrap;
     wrap.classList.add("fading");
     clearTimeout(this._fadeTimer);
@@ -2323,6 +2420,416 @@ class OrbitariumCard extends HTMLElement {
     return [lat, lon];
   }
 
+  // ------------------------------------------------------------ camera overlay
+
+  _home() {
+    return {
+      lat: Number(this._config.latitude ?? this._hass?.config?.latitude ?? 0),
+      lon: Number(this._config.longitude ?? this._hass?.config?.longitude ?? 0),
+    };
+  }
+
+  /** calibrations of all cameras from the integration, refreshed every minute */
+  _loadCameras(force = false) {
+    if (!this._hass || !this._config.camera) return;
+    const now = Date.now();
+    if (!force && (SHARED.camerasLoading || now - (SHARED.camerasAt || 0) < 60000)) return;
+    SHARED.camerasLoading = true;
+    SHARED.camerasAt = now;
+    this._hass
+      .fetchWithAuth("/api/orbitarium/cameras")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || typeof data !== "object") return;
+        const cams = {};
+        for (const [id, cal] of Object.entries(data.cameras || {})) {
+          if (CAMERA_ENTITY_RE.test(id) && cal && typeof cal === "object") cams[id] = cleanCalibration(cal);
+        }
+        SHARED.cameras = cams;
+        const nc = data.next_capture;
+        SHARED.nextCapture =
+          nc && typeof nc === "object" && Number.isFinite(Number(nc.start))
+            ? { camera: String(nc.camera || ""), satellite: String(nc.satellite || ""), start: Number(nc.start) * 1000 }
+            : null;
+        this._statsKey = null;
+      })
+      .catch(() => {})
+      .finally(() => {
+        SHARED.camerasLoading = false;
+      });
+  }
+
+  _camCalibrated() {
+    const id = this._config.camera;
+    return Boolean(id && SHARED.cameras && SHARED.cameras[id]);
+  }
+
+  /** calibration in use: the one being edited, the stored one or a first guess */
+  _camCal() {
+    if (this._calEdit) return this._calEdit;
+    const id = this._config.camera;
+    const stored = id && SHARED.cameras ? SHARED.cameras[id] : null;
+    const cal = stored ? { ...stored } : cleanCalibration({});
+    if (this._camImg && this._camImg.naturalWidth) cal.aspect = this._camImg.naturalWidth / this._camImg.naturalHeight;
+    return cal;
+  }
+
+  /** the picture inside the card, letterboxed */
+  _camRect(aspect) {
+    const w = this._w;
+    const h = this._h;
+    if (w / h > aspect) {
+      const iw = h * aspect;
+      return { x: (w - iw) / 2, y: 0, w: iw, h };
+    }
+    const ih = w / aspect;
+    return { x: 0, y: (h - ih) / 2, w, h: ih };
+  }
+
+  _drawCameraImage(ctx, cam, now) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, this._w, this._h);
+    this._loadCameras();
+    const every = this._config.camera_refresh * 1000 * (this._eco ? 2.5 : 1);
+    if (!this._camLoading && now - (this._camReqAt || 0) > every) {
+      const st = this._hass?.states?.[this._config.camera];
+      const pic = st && st.attributes ? st.attributes.entity_picture : null;
+      // only the Home Assistant camera proxy, never an arbitrary address
+      if (typeof pic === "string" && CAMERA_PROXY_RE.test(pic)) {
+        this._camLoading = true;
+        this._camReqAt = now;
+        const img = new Image();
+        img.onload = () => {
+          this._camImg = img;
+          this._camError = null;
+          this._camLoading = false;
+        };
+        img.onerror = () => {
+          this._camError = "Camera picture could not be loaded";
+          this._camLoading = false;
+        };
+        img.src = `${pic}&_ts=${Date.now()}`;
+      } else {
+        this._camReqAt = now;
+        this._camError = st ? "Camera has no picture" : "Camera entity not found";
+      }
+    }
+    if (this._camImg) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this._camImg, cam.rect.x, cam.rect.y, cam.rect.w, cam.rect.h);
+    } else {
+      ctx.font = "500 13px Roboto, system-ui, sans-serif";
+      ctx.fillStyle = "#9c947c";
+      ctx.textAlign = "center";
+      ctx.fillText(this._camError || "Loading camera picture ...", this._w / 2, this._h / 2);
+      ctx.textAlign = "left";
+    }
+  }
+
+  _cameraSummary() {
+    const id = this._config.camera;
+    const st = this._hass?.states?.[id];
+    const name = String(st?.attributes?.friendly_name || id || "");
+    if (!this._camCalibrated()) return `${name} · not calibrated`;
+    const cal = SHARED.cameras[id];
+    let txt = `${name} · calibrated${cal.matched_stars ? ` (${cal.matched_stars} stars)` : ""}`;
+    const nc = SHARED.nextCapture;
+    if (nc && nc.camera === id && nc.start > Date.now() - 600000) txt += ` · capture ${nc.satellite.replace(/\s*\(.*\)\s*$/, "")} ${this._fmtTime(nc.start)}`;
+    return txt;
+  }
+
+  // ---------------------------------------------------------- calibration
+
+  _renderCalibThrottled() {
+    const now = performance.now();
+    if (now - (this._calRenderAt || 0) < 120) return;
+    this._calRenderAt = now;
+    this._renderCalib();
+  }
+
+  _toggleCalib() {
+    if (this._calEdit) {
+      this._calEdit = null;
+      this._renderCalib();
+      return;
+    }
+    if (this._view.mode !== "camera") return;
+    this._calEdit = this._camCal();
+    this._calStatus = this._camCalibrated()
+      ? "Drag to move the stars, pinch or scroll for the field of view."
+      : "First guess: drag until the rings sit roughly on the stars in the picture, then tap Auto-fit.";
+    this._renderCalib();
+  }
+
+  _renderCalib() {
+    const el = this._els.calib;
+    const c = this._calEdit;
+    if (!c || this._view.mode !== "camera") {
+      el.classList.remove("show");
+      return;
+    }
+    const f = (v, d) => Number(v).toFixed(d);
+    el.innerHTML = `
+      <div class="t">Camera calibration</div>
+      <div class="hint">Best at night with a clear sky. The rings are catalogue stars.</div>
+      <div class="vals">
+        <span>Direction</span><span>${f(c.azimuth, 1)}°</span><button data-c="az-">−</button><button data-c="az+">+</button>
+        <span>Tilt</span><span>${f(c.elevation, 1)}°</span><button data-c="el-">−</button><button data-c="el+">+</button>
+        <span>Roll</span><span>${f(c.roll, 1)}°</span><button data-c="roll-">−</button><button data-c="roll+">+</button>
+        <span>Field of view</span><span>${f(c.fov, 1)}°</span><button data-c="fov-">−</button><button data-c="fov+">+</button>
+        <span>Lens curve</span><span>${f(c.k1, 3)}</span><button data-c="k1-">−</button><button data-c="k1+">+</button>
+      </div>
+      <div class="acts">
+        <button data-c="fit"><ha-icon icon="mdi:star-four-points-outline"></ha-icon>Auto-fit to stars</button>
+        <button data-c="capture" class="${c.capture ? "on" : ""}"><ha-icon icon="mdi:camera-iris"></ha-icon>Captures ${c.capture ? "on" : "off"}</button>
+        <button data-c="save"><ha-icon icon="mdi:content-save-outline"></ha-icon>Save</button>
+        <button data-c="cancel">Cancel</button>
+      </div>
+      <div class="st">${escapeHtml(this._calStatus || "")}</div>`;
+    el.classList.add("show");
+  }
+
+  _onCalib(ev) {
+    const btn = ev.target.closest("button");
+    if (!btn || !this._calEdit) return;
+    this._lastInput = performance.now();
+    const c = this._calEdit;
+    const act = btn.dataset.c;
+    const step = { az: 0.5, el: 0.5, roll: 0.5, fov: 1, k1: 0.01 };
+    const m = /^(az|el|roll|fov|k1)([+-])$/.exec(act || "");
+    if (m) {
+      const key = { az: "azimuth", el: "elevation", roll: "roll", fov: "fov", k1: "k1" }[m[1]];
+      c[key] += (m[2] === "+" ? 1 : -1) * step[m[1]];
+      Object.assign(c, cleanCalibration(c), { capture: c.capture });
+    } else if (act === "fit") {
+      this._autoFit();
+    } else if (act === "capture") {
+      c.capture = !c.capture;
+    } else if (act === "save") {
+      this._saveCalib();
+      return;
+    } else if (act === "cancel") {
+      this._calEdit = null;
+    }
+    this._renderCalib();
+  }
+
+  /** catalogue stars and bright planets above the horizon as ENU unit vectors */
+  _calibStars() {
+    const out = [];
+    const sky = this._sky;
+    const M = this._lastM;
+    if (!sky || !M) return out;
+    for (let i = 0; i < sky.n; i++) {
+      const m = sky.mag[i];
+      if (m > CAMERA_STAR_MAG) continue;
+      const vx = sky.vec[i * 3];
+      const vy = sky.vec[i * 3 + 1];
+      const vz = sky.vec[i * 3 + 2];
+      const e = M[0][0] * vx + M[0][1] * vy + M[0][2] * vz;
+      const n = M[1][0] * vx + M[1][1] * vy + M[1][2] * vz;
+      const u = M[2][0] * vx + M[2][1] * vy + M[2][2] * vz;
+      if (u > 0.03) out.push([e, n, u, m]);
+    }
+    if (this._lastObs) {
+      for (const p of planetPositions(this._lastObs.jd)) {
+        if (p.mag > 1.5) continue;
+        const enu = this._toEnu(this._lastObs.obs, p.dir);
+        if (enu[2] > 0.03) out.push([enu[0], enu[1], enu[2], p.mag]);
+      }
+    }
+    return out;
+  }
+
+  _autoFit() {
+    const img = this._camImg;
+    if (!img || !img.naturalWidth) {
+      this._calStatus = "No camera picture yet.";
+      return;
+    }
+    let data;
+    let w;
+    let h;
+    try {
+      const scale = Math.min(1, 960 / img.naturalWidth);
+      w = Math.round(img.naturalWidth * scale);
+      h = Math.round(img.naturalHeight * scale);
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const cx = c.getContext("2d", { willReadFrequently: true });
+      cx.drawImage(img, 0, 0, w, h);
+      data = cx.getImageData(0, 0, w, h).data;
+    } catch (_e) {
+      this._calStatus = "The camera picture cannot be read by the browser.";
+      return;
+    }
+    const blobs = detectStars(data, w, h);
+    const stars = this._calibStars();
+    const start = { ...this._calEdit, aspect: img.naturalWidth / img.naturalHeight };
+    const res = fitCalibration(start, blobs, stars);
+    if (!res.ok) {
+      this._calStatus =
+        res.reason === "few_blobs"
+          ? `Only ${blobs.length} light points found. Try again on a clear night.`
+          : `Only ${res.matched} stars matched. Drag the rings closer to the real stars and try again.`;
+      return;
+    }
+    const capture = this._calEdit.capture;
+    this._calEdit = { ...res.cal, capture, visible_only: this._calEdit.visible_only, matched_stars: res.matched, rms_px: res.rms * img.naturalWidth };
+    this._calStatus = `${res.matched} stars matched, accuracy ${(res.rms * img.naturalWidth).toFixed(1)} px. Tap Save to keep it.`;
+  }
+
+  async _saveCalib() {
+    const c = this._calEdit;
+    if (!c || !this._config.camera) return;
+    const body = { ...cleanCalibration(c), capture: c.capture, visible_only: c.visible_only, entity_id: this._config.camera };
+    try {
+      const r = await this._hass.fetchWithAuth("/api/orbitarium/cameras", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (r.status === 403) {
+        this._calStatus = "Only administrators can save a calibration.";
+      } else if (!r.ok) {
+        let msg = `Saving failed (HTTP ${r.status})`;
+        try {
+          const j = await r.json();
+          if (j && j.error) msg = String(j.error);
+        } catch (_e) {
+          /* keep the generic message */
+        }
+        this._calStatus = msg;
+      } else {
+        SHARED.cameras = { ...(SHARED.cameras || {}), [this._config.camera]: cleanCalibration(body) };
+        this._calEdit = null;
+        this._loadCameras(true);
+        this._statsKey = null;
+      }
+    } catch (_e) {
+      this._calStatus = "Saving failed: Home Assistant not reachable.";
+    }
+    this._renderCalib();
+  }
+
+  // ------------------------------------------------------------ transits
+
+  _transitList() {
+    const now = performance.now();
+    if (this._trSrc !== this._hass || now - (this._trAt || 0) > 5000) {
+      this._trList = transitEvents(this._hass);
+      this._trSrc = this._hass;
+      this._trAt = now;
+    }
+    return this._trList || [];
+  }
+
+  _nextTransit(simMs) {
+    if (this._config.show_transits === false) return null;
+    return this._transitList().find((t) => t.time > simMs - 60000 && t.time - simMs < TRANSIT_HUD_MS) || null;
+  }
+
+  _fmtDateTime(ms, seconds) {
+    const tz = this._hass?.config?.time_zone || undefined;
+    try {
+      return new Intl.DateTimeFormat(this._hass?.locale?.language || "en", {
+        weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+        second: seconds ? "2-digit" : undefined, hour12: false, timeZone: tz,
+      }).format(new Date(ms));
+    } catch (_e) {
+      return new Date(ms).toLocaleString();
+    }
+  }
+
+  _transitSummary(t) {
+    const body = t.body === "sun" ? "Sun" : "Moon";
+    const where = t.inPath ? "visible from home" : `${Math.round(t.distance)} km ${t.direction}`;
+    return `${t.name} × ${body} · ${this._fmtDateTime(t.time, false)} · ${where}`;
+  }
+
+  _openTransit() {
+    const t = this._nextTransit(this._simNow());
+    if (!t) return;
+    if (this._view.mode !== "transit") this._prevView = this._view;
+    this._calEdit = null;
+    this._renderCalib();
+    this._selected = null;
+    this._view = transitView(t, this._home());
+    this._statsKey = null;
+    this._renderTransitInfo(t);
+    this._updateControls();
+  }
+
+  _closeTransit() {
+    this._view = this._prevView || { az: Number(this._config.azimuth ?? 180), alt: 90, fov: 182, mode: "dome" };
+    this._prevView = null;
+    this._els.info.classList.remove("show", "body");
+    this._bgDirty = true;
+    this._statsKey = null;
+    this._updateControls();
+  }
+
+  _currentTransit() {
+    const v = this._view;
+    return this._transitList().find((t) => t.norad === v.event && Math.abs(t.time - v.eventTime) < 120000) || null;
+  }
+
+  _drawTransit(ctx) {
+    const t = this._currentTransit();
+    if (!t) {
+      ctx.fillStyle = "#060a14";
+      ctx.fillRect(0, 0, this._w, this._h);
+      return;
+    }
+    const where = t.inPath ? "on the line" : `${t.distance.toFixed(1)} km ${t.direction}`;
+    drawTransitMap(ctx, this._w, this._h, this._view, t, this._home(), this._sky ? this._sky.land : null, {
+      distance: `${t.distance.toFixed(1)} km`,
+      closest: `${this._fmtTime(t.time)} · ${where}`,
+    });
+    if (this._trShown !== `${t.norad}|${t.time}|${t.distance}`) this._renderTransitInfo(t);
+  }
+
+  _renderTransitInfo(t) {
+    this._trShown = `${t.norad}|${t.time}|${t.distance}`;
+    const body = t.body === "sun" ? "Sun" : "Moon";
+    const esc = escapeHtml;
+    const rows = [
+      ["Time", this._fmtDateTime(t.time, true)],
+      ["Where", t.inPath ? "Visible from home!" : `${t.distance.toFixed(1)} km ${t.direction} of home`],
+      ["Strip width", `${t.width.toFixed(1)} km`],
+      ["Duration", `${t.duration.toFixed(2)} s`],
+      [`${t.name} height`, `${Math.round(t.satEl)}°, ${Math.round(t.range)} km away`],
+      [`${body} height`, `${Math.round(t.bodyEl)}°`],
+    ];
+    if (t.body === "moon" && t.illum !== null && Number.isFinite(t.illum)) rows.push(["Moon lit", `${Math.round(t.illum * 100)} %`]);
+    const more = t.upcoming
+      .slice(1, 4)
+      .map((u) => {
+        const ms = Date.parse(u && u.time);
+        if (!Number.isFinite(ms)) return "";
+        const b = u.body === "sun" ? "Sun" : "Moon";
+        const d = Number(u.distance_km);
+        return `<div>${esc(this._fmtDateTime(ms, false))} · ${b} · ${Number.isFinite(d) ? Math.round(d) : "?"} km ${esc(String(u.direction || ""))}</div>`;
+      })
+      .join("");
+    // numbers only, the link carries nothing else
+    const mapUrl = `https://www.google.com/maps/search/?api=1&query=${t.lat.toFixed(5)},${t.lon.toFixed(5)}`;
+    const warn =
+      t.body === "sun"
+        ? `<div class="note">Never look at the Sun without a certified solar filter, also not through a camera or binoculars.</div>`
+        : "";
+    this._els.info.innerHTML = `
+      <button class="close" title="Back">×</button>
+      <div class="name">${esc(t.name)} crosses the ${body}</div>
+      <div class="grid">${rows.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("")}</div>
+      <div class="maplink"><a href="${mapUrl}" target="_blank" rel="noopener noreferrer">Open the closest point in a map</a></div>
+      ${more ? `<div class="sep"></div><div class="sub">Next transits</div>${more}` : ""}
+      ${warn}
+      <div class="note">Stand inside the strip at the time shown. Orbit data changes slightly each day, check again the evening before.</div>`;
+    this._els.info.classList.add("show", "body");
+  }
+
   // ----------------------------------------------------------------- HUD
 
   _updateHud(simMs, above, visible, sunAlt) {
@@ -2343,15 +2850,25 @@ class OrbitariumCard extends HTMLElement {
       const live = this._sim.warp === 1 && Math.abs(simMs - Date.now()) < 3000;
       this._els.clock.innerHTML = `${escapeHtml(txt)}${live ? "" : `<span class="sim">${this._w < 480 ? "SIM" : "SIMULATED"}</span>`}`;
     }
-    const passTxt = this._passSummary(simMs);
-    const key = `${above}|${visible}|${Math.round(sunAlt)}|${passTxt}`;
+    const passTxt = this._view.mode === "transit" ? "" : this._passSummary(simMs);
+    const tr = this._view.mode === "transit" ? null : this._nextTransit(simMs);
+    const trTxt = tr ? this._transitSummary(tr) : "";
+    const camTxt = this._view.mode === "camera" ? this._cameraSummary() : "";
+    const key = `${above}|${visible}|${Math.round(sunAlt)}|${passTxt}|${trTxt}|${camTxt}|${this._view.mode}`;
     if (key !== this._statsKey) {
       this._statsKey = key;
+      const extra =
+        (trTxt ? `<div class="transit ${tr.body}" title="Show the transit map">${escapeHtml(trTxt)}</div>` : "") +
+        (camTxt ? `<div class="cam${this._camCalibrated() ? "" : " off"}">${escapeHtml(camTxt)}</div>` : "");
+      if (this._view.mode === "transit") {
+        this._els.stats.innerHTML = "";
+        return;
+      }
       const sunTxt = sunAlt > 0 ? "Daylight" : sunAlt > -6 ? "Civil twilight" : sunAlt > -12 ? "Nautical twilight" : sunAlt > -18 ? "Astronomical twilight" : "Night";
       this._els.stats.innerHTML = this._cat
         ? this._w < 480
-          ? `<div><b>${above}</b> up · <b>${visible}</b> visible</div><div style="color:#9c947c">${sunTxt}</div>${passTxt ? `<div class="pass">${escapeHtml(passTxt)}</div>` : ""}`
-          : `<div><b>${above}</b> above horizon</div><div><b>${visible}</b> visible to the eye</div><div style="color:#9c947c">${sunTxt}</div>${passTxt ? `<div class="pass">${escapeHtml(passTxt)}</div>` : ""}`
+          ? `<div><b>${above}</b> up · <b>${visible}</b> visible</div><div style="color:#9c947c">${sunTxt}</div>${passTxt ? `<div class="pass">${escapeHtml(passTxt)}</div>` : ""}${extra}`
+          : `<div><b>${above}</b> above horizon</div><div><b>${visible}</b> visible to the eye</div><div style="color:#9c947c">${sunTxt}</div>${passTxt ? `<div class="pass">${escapeHtml(passTxt)}</div>` : ""}${extra}`
         : `<div style="color:#9c947c">${sunTxt}</div>`;
     }
   }
@@ -2375,15 +2892,17 @@ class OrbitariumCard extends HTMLElement {
     if (!this._els) return;
     const w = this._sim.warp;
     this._els.warp.textContent = w === 0 ? "pause" : `${w}x`;
-    const next = { dome: "Horizon", horizon: "Globe", globe: "Dome" };
+    const next = { dome: "Horizon", horizon: "Globe", globe: this._config.camera ? "Camera" : "Dome", camera: "Dome", transit: "Back" };
     this._els.vlabel.textContent = next[this._view.mode] || "Dome";
+    this._els.wrap.classList.toggle("cam", this._view.mode === "camera");
+    if (this._els.calib) this._els.calib.classList.toggle("show", Boolean(this._calEdit) && this._view.mode === "camera");
     if (this._els.eco) {
       this._els.eco.classList.toggle("on", !!this._eco);
       this._els.eco.title = this._eco ? "Eco mode on for this device (tap for full quality)" : "Eco mode for this device";
     }
     if (this._els.night) {
       this._els.night.classList.toggle("on", !!this._forceNight);
-      this._els.night.style.display = this._view.mode === "globe" ? "none" : "";
+      this._els.night.style.display = ["globe", "camera", "transit"].includes(this._view.mode) ? "none" : "";
     }
   }
 
@@ -2412,13 +2931,25 @@ class OrbitariumCard extends HTMLElement {
     else if (act === "faster") this._setWarp(this._sim.warpIdx + 1);
     else if (act === "now") this._goLive();
     else if (act === "eco") this._toggleEco();
+    else if (act === "calib") this._toggleCalib();
     else if (act === "zoomin") this._zoom(1 / 1.35);
     else if (act === "zoomout") this._zoom(1.35);
     else if (act === "view") {
       const az = this._view.az || 180;
+      if (this._view.mode === "transit") {
+        this._closeTransit();
+        return;
+      }
+      if (this._calEdit) {
+        this._calEdit = null;
+        this._renderCalib();
+      }
       if (this._view.mode === "dome") this._view = { az, alt: 12, fov: 110, mode: "horizon" };
       else if (this._view.mode === "horizon") this._view = this._globeView();
-      else this._view = { az: Number(this._config.azimuth ?? 180), alt: 90, fov: 182, mode: "dome" };
+      else if (this._view.mode === "globe" && this._config.camera) {
+        this._view = { mode: "camera" };
+        this._loadCameras(true);
+      } else this._view = { az: Number(this._config.azimuth ?? 180), alt: 90, fov: 182, mode: "dome" };
       this._bgDirty = true;
       this._updateControls();
     } else if (act === "night") {
@@ -2432,6 +2963,17 @@ class OrbitariumCard extends HTMLElement {
   }
 
   _zoom(factor) {
+    if (this._view.mode === "transit") {
+      this._view.kmpp = clamp((this._view.kmpp || 1) * factor, 0.01, 60);
+      return;
+    }
+    if (this._view.mode === "camera") {
+      if (this._calEdit) {
+        this._calEdit.fov = clamp(this._calEdit.fov * factor, 5, 175);
+        this._renderCalib();
+      }
+      return;
+    }
     if (this._view.mode === "globe") this._view.gz = clamp(this._view.gz / factor, 0.25, 14);
     else this._view.fov = clamp(this._view.fov * factor, 8, 200);
   }
@@ -2454,10 +2996,16 @@ class OrbitariumCard extends HTMLElement {
       pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
       this._active = true;
       if (pts.size === 1) {
-        drag = { x: ev.offsetX, y: ev.offsetY, az: this._view.az, alt: this._view.alt, glat: this._view.glat, glon: this._view.glon, moved: false };
+        drag = {
+          x: ev.offsetX, y: ev.offsetY, az: this._view.az, alt: this._view.alt, glat: this._view.glat, glon: this._view.glon,
+          clat: this._view.clat, clon: this._view.clon, cal: this._calEdit ? { ...this._calEdit } : null, moved: false,
+        };
       } else if (pts.size === 2) {
         const [a, b] = [...pts.values()];
-        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), fov: this._view.fov, gz: this._view.gz };
+        pinch = {
+          d: Math.hypot(a[0] - b[0], a[1] - b[1]), ang: Math.atan2(b[1] - a[1], b[0] - a[0]), fov: this._view.fov, gz: this._view.gz,
+          kmpp: this._view.kmpp, cal: this._calEdit ? { ...this._calEdit } : null,
+        };
         drag = null;
       }
     });
@@ -2467,6 +3015,20 @@ class OrbitariumCard extends HTMLElement {
       if (pinch && pts.size === 2) {
         const [a, b] = [...pts.values()];
         const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (d > 10 && this._view.mode === "transit") {
+          this._view.kmpp = clamp((pinch.kmpp * pinch.d) / d, 0.01, 60);
+          return;
+        }
+        if (this._view.mode === "camera") {
+          if (d > 10 && pinch.cal && this._calEdit) {
+            // pinch: field of view, turn two fingers: roll
+            const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+            this._calEdit.fov = clamp((pinch.cal.fov * pinch.d) / d, 5, 175);
+            this._calEdit.roll = clamp(pinch.cal.roll + (ang - pinch.ang) / DEG, -180, 180);
+            this._renderCalibThrottled();
+          }
+          return;
+        }
         if (d > 10 && this._view.mode === "globe") this._view.gz = clamp((pinch.gz * d) / pinch.d, 0.25, 14);
         else if (d > 10) this._view.fov = clamp((pinch.fov * pinch.d) / d, 8, 200);
         return;
@@ -2479,6 +3041,22 @@ class OrbitariumCard extends HTMLElement {
         c.classList.add("dragging");
       }
       if (!drag.moved) return;
+      if (this._view.mode === "transit") {
+        const kmpp = this._view.kmpp || 1;
+        this._view.clat = clamp(drag.clat + (dy * kmpp) / 111.32, -85, 85);
+        this._view.clon = drag.clon - (dx * kmpp) / (111.32 * Math.max(0.05, Math.cos(this._view.clat * DEG)));
+        return;
+      }
+      if (this._view.mode === "camera") {
+        if (drag.cal && this._calEdit) {
+          // move the star rings with the finger
+          const pxPerDeg = this._camRect(this._calEdit.aspect).w / this._calEdit.fov;
+          this._calEdit.azimuth = (((drag.cal.azimuth - dx / pxPerDeg) % 360) + 360) % 360;
+          this._calEdit.elevation = clamp(drag.cal.elevation + dy / pxPerDeg, -30, 90);
+          this._renderCalibThrottled();
+        }
+        return;
+      }
       const degPerPx = this._view.fov / Math.min(this._w, this._h);
       if (this._view.mode === "globe") {
         const R = this._G ? this._G.R : Math.min(this._w, this._h) * 0.3;
@@ -2504,7 +3082,7 @@ class OrbitariumCard extends HTMLElement {
       pts.delete(ev.pointerId);
       if (pts.size < 2) pinch = null;
       c.classList.remove("dragging");
-      if (wasTap && ev.type === "pointerup") this._pick(ev.offsetX, ev.offsetY, ev.pointerType === "touch" ? 22 : 12);
+      if (wasTap && ev.type === "pointerup" && this._view.mode !== "transit" && !this._calEdit) this._pick(ev.offsetX, ev.offsetY, ev.pointerType === "touch" ? 22 : 12);
       if (pts.size === 0) drag = null;
       this._updateControls();
     };
@@ -2807,6 +3385,9 @@ class OrbitariumCardEditor extends HTMLElement {
           performance: "Performance (leaf button on the card overrides this per device)",
           show_passes: "Next visible pass of tracked satellites as a path on the sky",
           screensaver: "Screensaver after minutes without touch (0 = off)",
+          show_transits: "Show the next Sun or Moon transit (tap it for the map)",
+          camera: "Camera for the sky overlay (calibrate it on the card)",
+          camera_refresh: "Camera picture refresh in seconds",
         })[s.name] || s.name;
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
@@ -2818,7 +3399,7 @@ class OrbitariumCardEditor extends HTMLElement {
       { name: "title", selector: { text: {} } },
       {
         name: "view",
-        selector: { select: { mode: "dropdown", options: [{ value: "dome", label: "Dome (whole sky)" }, { value: "horizon", label: "Horizon" }, { value: "globe", label: "Globe (Earth from space)" }] } },
+        selector: { select: { mode: "dropdown", options: [{ value: "dome", label: "Dome (whole sky)" }, { value: "horizon", label: "Horizon" }, { value: "globe", label: "Globe (Earth from space)" }, { value: "camera", label: "Camera overlay" }] } },
       },
       { name: "height", selector: { number: { min: 250, max: 1200, step: 10, mode: "box" } } },
       { name: "fps", selector: { number: { min: 5, max: 60, step: 5, mode: "slider" } } },
@@ -2832,6 +3413,9 @@ class OrbitariumCardEditor extends HTMLElement {
       { name: "night_sky", selector: { boolean: {} } },
       { name: "show_passes", selector: { boolean: {} } },
       { name: "screensaver", selector: { number: { min: 0, max: 60, step: 1, mode: "slider" } } },
+      { name: "show_transits", selector: { boolean: {} } },
+      { name: "camera", selector: { entity: { domain: "camera" } } },
+      { name: "camera_refresh", selector: { number: { min: 1, max: 60, step: 1, mode: "slider" } } },
       {
         name: "performance",
         selector: {
@@ -2848,7 +3432,7 @@ class OrbitariumCardEditor extends HTMLElement {
     ];
     this._form.data = {
       title: "Orbitarium", view: "dome", fps: 30, star_limit: 6, show_constellations: true,
-      show_labels: true, show_planets: true, show_ground: true, visible_only: false, satellite_icons: true, night_sky: false, show_passes: true, screensaver: 0, performance: "auto", ...this._config,
+      show_labels: true, show_planets: true, show_ground: true, visible_only: false, satellite_icons: true, night_sky: false, show_passes: true, screensaver: 0, show_transits: true, camera_refresh: 2, performance: "auto", ...this._config,
     };
     if (this._hass) this._form.hass = this._hass;
   }

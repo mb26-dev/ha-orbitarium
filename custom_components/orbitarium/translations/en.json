@@ -7,12 +7,14 @@
         "data": {
           "groups": "Satellite groups",
           "tracked_satellites": "Pass predictions for (NORAD ids, comma separated)",
-          "min_elevation": "Minimum pass elevation"
+          "min_elevation": "Minimum pass elevation",
+          "transit_radius": "Transit search radius"
         },
         "data_description": {
           "groups": "Recent launches shows everything launched in the last 30 days, such as fresh Starlink trains, and adds a 'Satellite train visible' binary sensor. Rocket bodies and Debris add spent rocket stages and fragments (about 12,500 objects together). They are drawn as small dots; debris is never counted as visible.",
           "tracked_satellites": "25544 = ISS, 48274 = Tiangong, 20580 = Hubble. Each id gets a 'next visible pass' sensor and a 'visible now' binary sensor.",
-          "min_elevation": "Passes lower than this above the horizon are ignored."
+          "min_elevation": "Passes lower than this above the horizon are ignored.",
+          "transit_radius": "Transits of the tracked satellites across the Sun and the Moon are reported when their visibility strip comes closer to home than this distance."
         }
       }
     },
@@ -32,12 +34,14 @@
         "data": {
           "groups": "Satellite groups",
           "tracked_satellites": "Pass predictions for (NORAD ids, comma separated)",
-          "min_elevation": "Minimum pass elevation"
+          "min_elevation": "Minimum pass elevation",
+          "transit_radius": "Transit search radius"
         },
         "data_description": {
           "groups": "Recent launches shows everything launched in the last 30 days, such as fresh Starlink trains, and adds a 'Satellite train visible' binary sensor. Rocket bodies and Debris add spent rocket stages and fragments (about 12,500 objects together). They are drawn as small dots; debris is never counted as visible.",
           "tracked_satellites": "25544 = ISS, 48274 = Tiangong, 20580 = Hubble. Each id gets a 'next visible pass' sensor and a 'visible now' binary sensor.",
-          "min_elevation": "Passes lower than this above the horizon are ignored."
+          "min_elevation": "Passes lower than this above the horizon are ignored.",
+          "transit_radius": "Transits of the tracked satellites across the Sun and the Moon are reported when their visibility strip comes closer to home than this distance."
         }
       }
     },
@@ -48,14 +52,32 @@
   },
   "entity": {
     "binary_sensor": {
-      "tracked_visible": { "name": "{satellite} visible now" },
-      "train_visible": { "name": "Satellite train visible" }
+      "tracked_visible": {
+        "name": "{satellite} visible now"
+      },
+      "train_visible": {
+        "name": "Satellite train visible"
+      }
     },
     "sensor": {
-      "catalog": { "name": "Satellites tracked" },
-      "above_horizon": { "name": "Satellites above horizon" },
-      "visible_now": { "name": "Satellites visible now" },
-      "next_visible_pass": { "name": "{satellite} next visible pass" }
+      "catalog": {
+        "name": "Satellites tracked"
+      },
+      "above_horizon": {
+        "name": "Satellites above horizon"
+      },
+      "visible_now": {
+        "name": "Satellites visible now"
+      },
+      "next_visible_pass": {
+        "name": "{satellite} next visible pass"
+      },
+      "next_transit": {
+        "name": "{satellite} next transit"
+      },
+      "last_capture": {
+        "name": "Last satellite capture"
+      }
     }
   },
   "issues": {

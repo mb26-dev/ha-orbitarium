@@ -23,9 +23,11 @@ from .const import (
     CONF_GROUPS,
     CONF_MIN_ELEVATION,
     CONF_TRACKED,
+    CONF_TRANSIT_RADIUS,
     DEFAULT_GROUPS,
     DEFAULT_MIN_ELEVATION,
     DEFAULT_TRACKED,
+    DEFAULT_TRANSIT_RADIUS,
     DOMAIN,
     SATELLITE_GROUPS,
 )
@@ -46,6 +48,11 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_MIN_ELEVATION, default=defaults.get(CONF_MIN_ELEVATION, DEFAULT_MIN_ELEVATION)
             ): NumberSelector(
                 NumberSelectorConfig(min=0, max=60, step=1, unit_of_measurement="°", mode=NumberSelectorMode.SLIDER)
+            ),
+            vol.Required(
+                CONF_TRANSIT_RADIUS, default=defaults.get(CONF_TRANSIT_RADIUS, DEFAULT_TRANSIT_RADIUS)
+            ): NumberSelector(
+                NumberSelectorConfig(min=10, max=1000, step=10, unit_of_measurement="km", mode=NumberSelectorMode.BOX)
             ),
         }
     )

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 DOMAIN = "orbitarium"
-VERSION = "1.6.0"
+VERSION = "1.7.0b1"
 
 CONF_GROUPS = "groups"
 CONF_TRACKED = "tracked_satellites"
 CONF_MIN_ELEVATION = "min_elevation"
+CONF_TRANSIT_RADIUS = "transit_radius"
 
 DEFAULT_GROUPS = ["stations", "visual", "starlink"]
 DEFAULT_TRACKED = "25544, 48274"
 DEFAULT_MIN_ELEVATION = 10
+DEFAULT_TRANSIT_RADIUS = 250
 
 # key, label, colour (card), in priority order for de-duplication
 SATELLITE_GROUPS: list[tuple[str, str, str]] = [
@@ -113,3 +115,20 @@ TRAIN_MIN_SATELLITES = 5
 TRAIN_RADIUS_DEG = 25.0
 PASS_REFRESH_MINUTES = 15
 PASS_HORIZON_HOURS = 72
+
+# transits of tracked satellites across the Sun and the Moon
+TRANSIT_DAYS = 7
+TRANSIT_REFRESH_HOURS = 6
+TRANSIT_MIN_BODY_ELEVATION = 5.0
+
+# camera overlay and automatic captures
+URL_CAMERAS = "/api/orbitarium/cameras"
+STORAGE_KEY_CAMERAS = f"{DOMAIN}.cameras"
+CAPTURE_DIR = "orbitarium"
+CAPTURE_INTERVAL_SECONDS = 3
+CAPTURE_MAX_IMAGES = 80
+CAPTURE_MARGIN_SECONDS = 4
+CAPTURE_LOOKAHEAD_HOURS = 24
+CAPTURE_KEEP_DAYS = 60
+EVENT_CAPTURE = f"{DOMAIN}_capture"
+SIGNAL_CAPTURE_UPDATED = f"{DOMAIN}_capture_updated"

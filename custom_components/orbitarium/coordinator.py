@@ -25,6 +25,9 @@ from .const import (
     SIGNAL_CATALOG_UPDATED,
     TRAIN_MIN_SATELLITES,
     TRAIN_RADIUS_DEG,
+    TRANSIT_DAYS,
+    TRANSIT_MIN_BODY_ELEVATION,
+    TRANSIT_REFRESH_HOURS,
 )
 from .data import OrbitariumData
 from .orbit import (
@@ -38,6 +41,7 @@ from .orbit import (
     sun_direction,
     sun_elevation,
 )
+from .transit import Transit, find_transits
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +62,9 @@ class SkyState:
     tracked_now: dict[int, dict[str, Any]] = field(default_factory=dict)
     # satellite train of recently launched satellites (None: group not loaded)
     train: dict[str, Any] | None = None
+    # transits across the Sun and the Moon near home, per tracked satellite
+    transits: dict[int, list[Transit]] = field(default_factory=dict)
+    transits_computed_at: float = 0.0
 
 
 def compute_overhead(data: OrbitariumData, obs: Observer, now: float) -> tuple[int, int, float, list[dict[str, Any]]]:
@@ -196,10 +203,24 @@ def compute_passes(data: OrbitariumData, obs: Observer, now: float, min_el: floa
     return out
 
 
+def compute_transits(data: OrbitariumData, obs: Observer, now: float, radius_km: float) -> dict[int, list[Transit]]:
+    out: dict[int, list[Transit]] = {}
+    for norad in data.tracked:
+        rec = data.satrecs.get(norad)
+        if rec is None:
+            continue
+        out[norad] = find_transits(
+            norad, rec, obs, now, days=TRANSIT_DAYS, radius_km=radius_km,
+            min_body_elevation=TRANSIT_MIN_BODY_ELEVATION,
+        )
+    return out
+
+
 class OrbitariumCoordinator(DataUpdateCoordinator[SkyState]):
     """Periodically evaluates the sky above the Home Assistant location."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, data: OrbitariumData, min_el: float) -> None:
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, data: OrbitariumData, min_el: float,
+                 transit_radius: float = 250.0) -> None:
         super().__init__(
             hass,
             _LOGGER,
@@ -209,6 +230,8 @@ class OrbitariumCoordinator(DataUpdateCoordinator[SkyState]):
         )
         self.sky_data = data
         self.min_el = min_el
+        self.transit_radius = transit_radius
+        self._force_transits = True
         self._state = SkyState()
         self._force_passes = True
         entry.async_on_unload(
@@ -218,6 +241,7 @@ class OrbitariumCoordinator(DataUpdateCoordinator[SkyState]):
     @callback
     def _catalog_updated(self) -> None:
         self._force_passes = True
+        self._force_transits = True
         self.hass.async_create_task(self.async_request_refresh())
 
     @property
@@ -260,6 +284,8 @@ class OrbitariumCoordinator(DataUpdateCoordinator[SkyState]):
             sun_elevation=prev.sun_elevation,
             visible=prev.visible,
             overhead_computed_at=prev.overhead_computed_at,
+            transits=prev.transits,
+            transits_computed_at=prev.transits_computed_at,
         )
         if self.sky_data.satrecs:
             # the scan over the whole catalogue only every OVERHEAD_SCAN_SECONDS,
@@ -279,6 +305,12 @@ class OrbitariumCoordinator(DataUpdateCoordinator[SkyState]):
                 )
                 state.passes_computed_at = now
                 self._force_passes = False
+            if self._force_transits or now - prev.transits_computed_at > TRANSIT_REFRESH_HOURS * 3600:
+                state.transits = await self.hass.async_add_executor_job(
+                    compute_transits, self.sky_data, obs, now, self.transit_radius
+                )
+                state.transits_computed_at = now
+                self._force_transits = False
             state.tracked_now = await self.hass.async_add_executor_job(
                 compute_tracked, self.sky_data, obs, now, self.min_el
             )

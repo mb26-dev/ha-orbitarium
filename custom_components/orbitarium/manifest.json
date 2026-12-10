@@ -1,6 +1,7 @@
 {
   "domain": "orbitarium",
   "name": "Orbitarium",
+  "after_dependencies": ["camera"],
   "codeowners": ["@mb26-dev"],
   "config_flow": true,
   "dependencies": ["frontend", "http"],
@@ -10,5 +11,5 @@
   "issue_tracker": "https://github.com/mb26-dev/ha-orbitarium/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.6.1"
+  "version": "1.7.0b1"
 }
