@@ -1,0 +1,73 @@
+name: Camera test report
+description: Tell me how the camera sky overlay and the automatic captures work with your camera
+title: "[Camera] <brand> <model>"
+labels: ["camera report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Every report helps me make the star calibration and the captures work with more cameras. The working ones go into the tested cameras list in the README.
+        **Privacy:** crop or blur anything you don't want public (house, neighbours, faces, number plates). The sky part of the picture is what matters.
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      description: Brand and exact model
+      placeholder: e.g. Xiaomi Outdoor Camera CW500, Reolink RLC-810A
+    validations:
+      required: true
+  - type: input
+    id: integration
+    attributes:
+      label: How it is in Home Assistant
+      description: Integration or add-on that provides the camera entity
+      placeholder: e.g. go2rtc, Reolink, Frigate, ONVIF, Generic camera
+    validations:
+      required: true
+  - type: input
+    id: picture
+    attributes:
+      label: Picture size and night mode
+      placeholder: e.g. 2560x1440, colour night vision / IR black and white
+  - type: dropdown
+    id: calibration
+    attributes:
+      label: Auto-fit to stars
+      options:
+        - Worked
+        - Worked after I moved the rings closer by hand
+        - Found too few light points
+        - Matched the wrong stars
+        - Did not try yet
+    validations:
+      required: true
+  - type: input
+    id: result
+    attributes:
+      label: Result shown after Auto-fit
+      description: The line under the buttons, and the values (direction, tilt, roll, field of view, lens curve)
+      placeholder: e.g. 27 stars matched, accuracy 1.3 px / 212.5°, 38.0°, -1.2°, 104.0°, -0.085
+  - type: dropdown
+    id: captures
+    attributes:
+      label: Automatic captures
+      options:
+        - Got pictures and a composite with the trail
+        - Got pictures, but nothing visible on them
+        - No pictures at all
+        - No visible pass through the picture yet
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What worked, what did not?
+      description: Screenshots of the card in the camera view and the composite.jpg help a lot (from media/orbitarium/...).
+      placeholder: e.g. stars only show in the top half, the lamp was taken for a star, the ISS trail is very faint
+  - type: input
+    id: version
+    attributes:
+      label: Orbitarium version
+      placeholder: e.g. 1.7.0b1
+    validations:
+      required: true

@@ -136,7 +136,7 @@ All options are optional:
 ```yaml
 type: custom:orbitarium-card
 title: Orbitarium
-view: dome              # dome (whole sky), horizon or globe
+view: dome              # dome (whole sky), horizon, globe or camera
 azimuth: 180            # initial viewing direction in degrees
 height: 440             # height in px on wide screens; leave it out in a panel view to fill the screen
 fps: 30                 # lower it on weak tablets
@@ -151,6 +151,9 @@ night_sky: false        # true starts with a dark sky in daylight
 show_passes: true       # next visible pass of tracked satellites as a path on the sky
 screensaver: 0          # minutes without touch before the screensaver tour starts (0 = off)
 performance: auto       # auto, full or eco (the leaf button overrides it per device)
+show_transits: true     # next Sun or Moon transit in the top right corner
+camera: camera.garden   # camera for the sky overlay (optional)
+camera_refresh: 2       # seconds between camera pictures
 groups:                 # groups shown when the card opens (default: all loaded groups)
   - stations
   - starlink
@@ -183,6 +186,30 @@ The leaf button in the toolbar switches every Orbitarium card in this browser to
 | Faintest stars | `star_limit` | Magnitude 5 at most |
 
 With `performance: auto` (default) the card switches to eco by itself on touch devices with 4 CPU cores or less, on devices with 2 GB RAM or less, or when frames are clearly too slow. `full` and `eco` fix the mode. The leaf button always wins over this option.
+
+## Transits across the Sun and the Moon (beta)
+
+Orbitarium predicts when a tracked satellite (ISS, Tiangong) crosses the disc of the Sun or the Moon, seen from a narrow strip on the ground near you. Each tracked satellite gets a **next transit** sensor (7 days ahead, within the search radius set in the integration options, default 250 km) with the time, the closest point of the strip, its distance and direction from home, the strip width and the duration.
+
+The card shows the next transit in the top right corner. Tap it for a map with home, the strip and a link that opens the closest point in your map app. Never look at the Sun without a certified solar filter.
+
+## Camera sky overlay (beta)
+
+Pick a camera in the card editor (`camera: camera.garden`) and switch the card to the **Camera** view: stars, planets, satellites and the next pass path are drawn over the live picture.
+
+1. On a clear night tap the crosshair button.
+2. Drag until the rings sit roughly on the stars in the picture, then tap **Auto-fit to stars**. The card matches the light points with the star catalogue and works out direction, tilt, roll, field of view and lens curve.
+3. Tap **Save** (administrators only).
+
+With **Captures** on, Orbitarium takes a picture every 3 seconds while a tracked satellite crosses the picture during a visible pass and combines them into one image with the trail (`media/orbitarium/`, sensor *Last satellite capture*, event `orbitarium_capture`).
+
+### Tested cameras
+
+| Camera | Calibration | Captures | Reported by |
+| --- | --- | --- | --- |
+| *Your camera here* | | | |
+
+Tried it with your camera? Please tell me how it went with the [camera test report](https://github.com/mb26-dev/ha-orbitarium/issues/new?template=camera_report.yml), good or bad. Every report helps.
 
 ## Performance tips
 
