@@ -47,11 +47,16 @@ LIMITS = {
     "azimuth": (0.0, 360.0),
     "elevation": (-30.0, 90.0),
     "roll": (-180.0, 180.0),
-    "fov": (5.0, 175.0),
+    "fov": (5.0, 220.0),
     "k1": (-0.6, 0.6),
     "aspect": (0.3, 4.0),
 }
 DEFAULTS = {"azimuth": 180.0, "elevation": 30.0, "roll": 0.0, "fov": 90.0, "k1": 0.0, "aspect": 16 / 9}
+LENSES = ("rectilinear", "fisheye")
+# widest field of view per lens type
+FOV_MAX = {"rectilinear": 175.0, "fisheye": 220.0}
+# beyond this angle from the optical axis a fisheye picture has nothing
+FISHEYE_MAX_ANGLE = 112.0
 
 
 def valid_camera_entity(entity_id: Any) -> bool:
@@ -71,6 +76,12 @@ def clean_calibration(raw: dict[str, Any]) -> dict[str, Any]:
         if value < lo or value > hi:
             raise ValueError(f"{key} must be between {lo} and {hi}")
         out[key] = round(value, 4)
+    lens = raw.get("lens", "rectilinear")
+    if lens not in LENSES:
+        raise ValueError("lens must be rectilinear or fisheye")
+    if out["fov"] > FOV_MAX[lens]:
+        raise ValueError(f"fov must not exceed {FOV_MAX[lens]} for this lens")
+    out["lens"] = lens
     out["capture"] = bool(raw.get("capture", True))
     out["visible_only"] = bool(raw.get("visible_only", True))
     stars = raw.get("matched_stars")
@@ -85,9 +96,10 @@ def project(cal: dict[str, Any], e: float, n: float, u: float) -> tuple[float, f
     """Project an ENU direction into the picture.
 
     Returns normalised picture coordinates (0..1, origin top left) or None when
-    the direction is behind the camera. The same model is used by the card:
-    pinhole camera looking at azimuth/elevation, turned by roll, horizontal
-    field of view fov and one radial distortion term k1.
+    the direction is outside the lens. The same model is used by the card:
+    camera looking at azimuth/elevation, turned by roll, horizontal field of
+    view fov and one radial distortion term k1. The lens is rectilinear
+    (pinhole projection) or fisheye (equidistant projection).
     """
     az = cal["azimuth"] * DEG
     el = cal["elevation"] * DEG
@@ -101,6 +113,20 @@ def project(cal: dict[str, Any], e: float, n: float, u: float) -> tuple[float, f
     x = e * r2[0] + n * r2[1] + u * r2[2]
     y = e * u2[0] + n * u2[1] + u * u2[2]
     z = e * f[0] + n * f[1] + u * f[2]
+    if cal.get("lens") == "fisheye":
+        s = math.hypot(x, y)
+        theta = math.atan2(s, z)
+        if theta > FISHEYE_MAX_ANGLE * DEG:
+            return None
+        t = theta / (cal["fov"] * DEG / 2.0)
+        tt = t * t
+        # same fold-back limit as the rectilinear barrel distortion
+        if cal["k1"] < 0 and tt * 3.0 * -cal["k1"] >= 1.0:
+            return None
+        rho = t * (1.0 + cal["k1"] * tt)
+        cx = x / s if s > 1e-12 else 0.0
+        cy = y / s if s > 1e-12 else 0.0
+        return 0.5 + rho * cx / 2.0, 0.5 - rho * cy * cal["aspect"] / 2.0
     if z <= 1e-6:
         return None
     X = x / z

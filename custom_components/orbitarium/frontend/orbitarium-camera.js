@@ -1,10 +1,12 @@
 /*
  * Orbitarium camera overlay: projection model, star detection and calibration.
  *
- * The model matches capture.py in the integration: a pinhole camera looking
- * at azimuth/elevation, turned by roll, with a horizontal field of view and
- * one radial distortion term k1. Picture coordinates are normalised (0..1,
- * origin top left).
+ * The model matches capture.py in the integration: a camera looking at
+ * azimuth/elevation, turned by roll, with a horizontal field of view and one
+ * radial distortion term k1. The lens is either rectilinear (normal cameras,
+ * pinhole projection) or fisheye (equidistant projection, door bells and
+ * wide angle cameras up to 220 degrees). Picture coordinates are normalised
+ * (0..1, origin top left).
  */
 
 const DEG = Math.PI / 180;
@@ -13,12 +15,22 @@ export const CAL_LIMITS = {
   azimuth: [0, 360],
   elevation: [-30, 90],
   roll: [-180, 180],
-  fov: [5, 175],
+  fov: [5, 220],
   k1: [-0.6, 0.6],
   aspect: [0.3, 4],
 };
 
 export const CAL_DEFAULTS = { azimuth: 180, elevation: 30, roll: 0, fov: 90, k1: 0, aspect: 16 / 9 };
+
+export const LENSES = ["rectilinear", "fisheye"];
+
+/** widest field of view a lens type can show */
+export function fovMax(lens) {
+  return lens === "fisheye" ? 220 : 175;
+}
+
+// beyond this angle from the optical axis a fisheye picture has nothing
+const FISHEYE_MAX_ANGLE = 112 * DEG;
 
 /** numbers only, within the allowed ranges */
 export function cleanCalibration(raw) {
@@ -29,6 +41,8 @@ export function cleanCalibration(raw) {
     if (key === "azimuth") v = ((v % 360) + 360) % 360;
     out[key] = Math.min(hi, Math.max(lo, v));
   }
+  out.lens = raw && raw.lens === "fisheye" ? "fisheye" : "rectilinear";
+  out.fov = Math.min(out.fov, fovMax(out.lens));
   out.capture = raw && raw.capture !== undefined ? Boolean(raw.capture) : true;
   out.visible_only = raw && raw.visible_only !== undefined ? Boolean(raw.visible_only) : true;
   const ms = Number(raw && raw.matched_stars);
@@ -50,7 +64,10 @@ export function pinholeFrame(cal) {
   const sr = Math.sin(roll);
   const r2 = [r[0] * cr + up[0] * sr, r[1] * cr + up[1] * sr, r[2] * cr + up[2] * sr];
   const u2 = [-r[0] * sr + up[0] * cr, -r[1] * sr + up[1] * cr, -r[2] * sr + up[2] * cr];
-  return { f, r: r2, u: u2, F: 1 / Math.tan((cal.fov * DEG) / 2), k1: cal.k1, aspect: cal.aspect };
+  const half = (cal.fov * DEG) / 2;
+  const fisheye = cal.lens === "fisheye";
+  // F: picture half widths per unit of tan(angle) (rectilinear) or per radian (fisheye)
+  return { f, r: r2, u: u2, F: fisheye ? 1 / half : 1 / Math.tan(half), half, fisheye, k1: cal.k1, aspect: cal.aspect };
 }
 
 /** ENU direction -> normalised picture coordinates in out; false when not in front of the camera */
@@ -58,6 +75,20 @@ export function pinholeProject(fr, e, n, u, out) {
   const x = e * fr.r[0] + n * fr.r[1] + u * fr.r[2];
   const y = e * fr.u[0] + n * fr.u[1] + u * fr.u[2];
   const z = e * fr.f[0] + n * fr.f[1] + u * fr.f[2];
+  if (fr.fisheye) {
+    const s = Math.sqrt(x * x + y * y);
+    const th = Math.atan2(s, z);
+    if (th > FISHEYE_MAX_ANGLE) return false;
+    const t = th / fr.half;
+    const tt = t * t;
+    if (fr.k1 < 0 && tt * 3 * -fr.k1 >= 1) return false;
+    const rho = t * (1 + fr.k1 * tt);
+    const cx = s > 1e-12 ? x / s : 0;
+    const cy = s > 1e-12 ? y / s : 0;
+    out[0] = 0.5 + (rho * cx) / 2;
+    out[1] = 0.5 - (rho * cy * fr.aspect) / 2;
+    return true;
+  }
   if (z <= 1e-6 * Math.sqrt(e * e + n * n + u * u)) return false;
   const X = x / z;
   const Y = y / z;
@@ -254,7 +285,7 @@ function refine(cal, pairs, names, iterations = 8) {
       const cand = { ...cur };
       names.forEach((name, i) => {
         const [lo, hi] = CAL_LIMITS[name];
-        cand[name] = Math.min(hi, Math.max(lo, cur[name] + d[i]));
+        cand[name] = Math.min(name === "fov" ? fovMax(cur.lens) : hi, Math.max(lo, cur[name] + d[i]));
       });
       const r1 = residuals(cand, mapped);
       const c1 = r1.reduce((s, v) => s + v * v, 0);
@@ -287,19 +318,38 @@ export function fitCalibration(start, blobs, stars) {
   if (blobs.length < 5) return { ok: false, reason: "few_blobs", matched: 0 };
   let cal = { ...start };
   // coarse search around the start, the rough setting by hand is enough
-  let best = { s: score(cal, blobs, stars, 0.03), cal };
-  for (const fs of [0.92, 1, 1.08]) {
-    for (let da = -6; da <= 6; da += 1.5) {
-      for (let de = -6; de <= 6; de += 1.5) {
-        for (const dr of [-4, 0, 4]) {
-          const c = { ...cal, azimuth: cal.azimuth + da, elevation: cal.elevation + de, roll: cal.roll + dr, fov: Math.min(175, cal.fov * fs) };
-          const s = score(c, blobs, stars, 0.03);
-          if (s > best.s) best = { s, cal: c };
+  let best = { s: score(cal, blobs, stars, 0.03), s2: -1, cal };
+  // a fisheye shifts the stars at the picture edge a lot with the field of view
+  const fish = cal.lens === "fisheye";
+  const scales = fish ? [0.9, 0.95, 1, 1.05, 1.1] : [0.92, 1, 1.08];
+  const curves = fish ? [...new Set([cal.k1, -0.12, 0])] : [cal.k1];
+  for (const k1 of curves) {
+    for (const fs of scales) {
+      for (let da = -6; da <= 6; da += 1.5) {
+        for (let de = -6; de <= 6; de += 1.5) {
+          for (const dr of [-4, 0, 4]) {
+            const c = { ...cal, azimuth: cal.azimuth + da, elevation: cal.elevation + de, roll: cal.roll + dr, fov: Math.min(fovMax(cal.lens), cal.fov * fs), k1 };
+            const s = score(c, blobs, stars, 0.03);
+            if (s > best.s) best = { ...best, s, cal: c };
+          }
         }
       }
     }
   }
   cal = best.cal;
+  if (cal.lens === "fisheye") {
+    // field of view and lens curve trade off against each other at the edge
+    for (let fs = 0.9; fs <= 1.101; fs += 0.025) {
+      for (let k1 = -0.2; k1 <= 0.151; k1 += 0.05) {
+        for (let de = -1.5; de <= 1.5; de += 1.5) {
+          const c = { ...cal, elevation: cal.elevation + de, fov: Math.min(fovMax(cal.lens), cal.fov * fs), k1 };
+          const s = score(c, blobs, stars, 0.02);
+          if (s > best.s2) best = { ...best, s2: s, cal: c };
+        }
+      }
+    }
+    cal = best.cal;
+  }
   const schedule = [0.04, 0.03, 0.02, 0.014, 0.01, 0.007, 0.005];
   let last = null;
   for (let k = 0; k < schedule.length; k++) {

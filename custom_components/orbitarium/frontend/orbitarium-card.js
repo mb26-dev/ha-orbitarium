@@ -19,7 +19,7 @@ import {
   planetPositions,
   isSunlit,
   bvToColor,
-} from "./orbitarium-core.js?v=1.7.0b1";
+} from "./orbitarium-core.js?v=1.7.0b2";
 import {
   KIND_DEBRIS,
   KIND_FLAT,
@@ -31,12 +31,12 @@ import {
   BODY_FACTS,
   bodyPicture,
   moonPhaseName,
-} from "./orbitarium-art.js?v=1.7.0b1";
-import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.7.0b1";
-import { cleanCalibration, detectStars, fitCalibration, pinholeFrame, pinholeProject } from "./orbitarium-camera.js?v=1.7.0b1";
-import { drawTransitMap, transitEvents, transitView } from "./orbitarium-transit.js?v=1.7.0b1";
+} from "./orbitarium-art.js?v=1.7.0b2";
+import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.7.0b2";
+import { cleanCalibration, detectStars, fitCalibration, fovMax, pinholeFrame, pinholeProject } from "./orbitarium-camera.js?v=1.7.0b2";
+import { drawTransitMap, transitEvents, transitView } from "./orbitarium-transit.js?v=1.7.0b2";
 
-const CARD_VERSION = "1.7.0b1";
+const CARD_VERSION = "1.7.0b2";
 const GOLD = "#d4af37";
 const WARP_STEPS = [-600, -120, -30, -5, 0, 1, 5, 30, 120, 600];
 const CARDINALS = [
@@ -482,6 +482,9 @@ class OrbitariumCard extends HTMLElement {
         .calib .vals { display: grid; grid-template-columns: auto 1fr auto auto; gap: 3px 6px; align-items: center; margin: 6px 0; font-variant-numeric: tabular-nums; }
         .calib .vals span:nth-child(4n+1) { color: #9c947c; }
         .calib .vals button { padding: 1px 7px; }
+        .calib .lens { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; }
+        .calib .lens span { color: #9c947c; margin-right: 4px; }
+        .calib .lens button { padding: 1px 9px; }
         .calib .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
         .calib .st { margin-top: 6px; color: #d8cfb2; min-height: 1.4em; }
         .calib .hint { color: #9c947c; font-size: 11px; }
@@ -991,6 +994,11 @@ class OrbitariumCard extends HTMLElement {
     } else if (camMode) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this._drawCameraImage(ctx, cam, now);
+      // the overlay stays inside the picture, wide lenses would spill over
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(cam.rect.x, cam.rect.y, cam.rect.w, cam.rect.h);
+      ctx.clip();
     } else {
       const viewKey = `${this._w}x${this._h}|${this._view.az.toFixed(2)}|${this._view.alt.toFixed(2)}|${this._view.fov.toFixed(2)}|${this._forceNight ? 1 : 0}`;
       if (this._bgDirty || viewKey !== this._bgKey || now - (this._bgTime || 0) > (Math.abs(this._sim.warp) > 1 ? 250 : 5000)) {
@@ -1056,6 +1064,7 @@ class OrbitariumCard extends HTMLElement {
       this._lastVisible = visible;
     }
     this._lastSimMs = simMs;
+    if (camMode) ctx.restore();
 
     // ---------------- HUD ----------------
     this._updateHud(simMs, above, visible, sunAlt);
@@ -2579,6 +2588,11 @@ class OrbitariumCard extends HTMLElement {
         <span>Field of view</span><span>${f(c.fov, 1)}°</span><button data-c="fov-">−</button><button data-c="fov+">+</button>
         <span>Lens curve</span><span>${f(c.k1, 3)}</span><button data-c="k1-">−</button><button data-c="k1+">+</button>
       </div>
+      <div class="lens">
+        <span>Lens</span>
+        <button data-c="lens-rectilinear" class="${c.lens !== "fisheye" ? "on" : ""}">Normal</button>
+        <button data-c="lens-fisheye" class="${c.lens === "fisheye" ? "on" : ""}">Fisheye</button>
+      </div>
       <div class="acts">
         <button data-c="fit"><ha-icon icon="mdi:star-four-points-outline"></ha-icon>Auto-fit to stars</button>
         <button data-c="capture" class="${c.capture ? "on" : ""}"><ha-icon icon="mdi:camera-iris"></ha-icon>Captures ${c.capture ? "on" : "off"}</button>
@@ -2601,6 +2615,18 @@ class OrbitariumCard extends HTMLElement {
       const key = { az: "azimuth", el: "elevation", roll: "roll", fov: "fov", k1: "k1" }[m[1]];
       c[key] += (m[2] === "+" ? 1 : -1) * step[m[1]];
       Object.assign(c, cleanCalibration(c), { capture: c.capture });
+    } else if (act === "lens-rectilinear" || act === "lens-fisheye") {
+      const lens = act === "lens-fisheye" ? "fisheye" : "rectilinear";
+      if (c.lens !== lens) {
+        c.lens = lens;
+        // door bells and wide angle cameras usually show about 160 degrees
+        if (lens === "fisheye" && c.fov < 120) c.fov = 160;
+        c.k1 = 0;
+        Object.assign(c, cleanCalibration(c), { capture: c.capture });
+        this._calStatus = lens === "fisheye"
+          ? "Fisheye lens: drag until the rings sit roughly on the stars, then tap Auto-fit."
+          : "Normal lens: drag until the rings sit roughly on the stars, then tap Auto-fit.";
+      }
     } else if (act === "fit") {
       this._autoFit();
     } else if (act === "capture") {
@@ -2969,7 +2995,7 @@ class OrbitariumCard extends HTMLElement {
     }
     if (this._view.mode === "camera") {
       if (this._calEdit) {
-        this._calEdit.fov = clamp(this._calEdit.fov * factor, 5, 175);
+        this._calEdit.fov = clamp(this._calEdit.fov * factor, 5, fovMax(this._calEdit.lens));
         this._renderCalib();
       }
       return;
@@ -3023,7 +3049,7 @@ class OrbitariumCard extends HTMLElement {
           if (d > 10 && pinch.cal && this._calEdit) {
             // pinch: field of view, turn two fingers: roll
             const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-            this._calEdit.fov = clamp((pinch.cal.fov * pinch.d) / d, 5, 175);
+            this._calEdit.fov = clamp((pinch.cal.fov * pinch.d) / d, 5, fovMax(this._calEdit.lens));
             this._calEdit.roll = clamp(pinch.cal.roll + (ang - pinch.ang) / DEG, -180, 180);
             this._renderCalibThrottled();
           }

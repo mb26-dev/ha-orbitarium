@@ -198,8 +198,11 @@ The card shows the next transit in the top right corner. Tap it for a map with h
 Pick a camera in the card editor (`camera: camera.garden`) and switch the card to the **Camera** view: stars, planets, satellites and the next pass path are drawn over the live picture.
 
 1. On a clear night tap the crosshair button.
-2. Drag until the rings sit roughly on the stars in the picture, then tap **Auto-fit to stars**. The card matches the light points with the star catalogue and works out direction, tilt, roll, field of view and lens curve.
-3. Tap **Save** (administrators only).
+2. Pick the lens: **Normal** for most cameras, **Fisheye** for door bells and very wide cameras (about 120° and more, curved lines at the edges).
+3. Drag until the rings sit roughly on the stars in the picture, then tap **Auto-fit to stars**. The card matches the light points with the star catalogue and works out direction, tilt, roll, field of view and lens curve.
+4. Tap **Save** (administrators only).
+
+The camera has to stay where it was calibrated. Pan and tilt cameras without saved positions lose the calibration as soon as they move. Night vision (infrared) makes the sky grey, switch it off if the camera allows it.
 
 With **Captures** on, Orbitarium takes a picture every 3 seconds while a tracked satellite crosses the picture during a visible pass and combines them into one image with the trail (`media/orbitarium/`, sensor *Last satellite capture*, event `orbitarium_capture`).
 
