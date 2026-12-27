@@ -34,6 +34,7 @@ import {
 } from "./orbitarium-art.js?v=1.7.0b2";
 import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.7.0b2";
 import { cleanCalibration, detectStars, fitCalibration, fovMax, pinholeFrame, pinholeProject } from "./orbitarium-camera.js?v=1.7.0b2";
+import { buildHorizon, drawLocalHorizon, hiddenByHorizon } from "./orbitarium-horizon.js?v=1.7.0b2";
 import { drawTransitMap, transitEvents, transitView } from "./orbitarium-transit.js?v=1.7.0b2";
 
 const CARD_VERSION = "1.7.0b2";
@@ -175,7 +176,7 @@ function prepareCatalog(raw) {
   const tracked = new Set(raw.tracked || []);
   // group colours end up in style attributes, SVG pictures and the canvas: only plain colour values pass
   const groups = (Array.isArray(raw.groups) ? raw.groups : []).map((g) => ({ ...g, color: safeColor(g && g.color) }));
-  return { n, recs, names, norad, group, groups, tracked, updated: raw.updated, ok };
+  return { n, recs, names, norad, group, groups, tracked, updated: raw.updated, ok, horizon: buildHorizon(raw.horizon) };
 }
 
 function loadSky(hass) {
@@ -346,6 +347,9 @@ class OrbitariumCard extends HTMLElement {
       camera: null,
       camera_refresh: 2,
       show_transits: true,
+      show_horizon: true,
+      horizon_color: null,
+      horizon_opacity: 100,
       ...config,
     };
     // only a camera entity id is accepted, everything else is ignored
@@ -414,6 +418,7 @@ class OrbitariumCard extends HTMLElement {
     this._showLabels = this._config.show_labels !== false;
     this._visibleOnly = this._config.visible_only === true;
     this._forceNight = this._config.night_sky === true;
+    this._showHorizon = this._config.show_horizon !== false;
     this._selected = null;
     this._status = "Loading sky data ...";
     this._build();
@@ -534,6 +539,9 @@ class OrbitariumCard extends HTMLElement {
         .msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px;
                color: #ece4c8; font-size: 13px; pointer-events: none; font-family: var(--ha-font-family-body, Roboto, system-ui, sans-serif); }
         .msg:empty { display: none; }
+        @container (max-width: 520px) {
+          .controls.tight { gap: 2px; }
+        }
         @container (max-width: 480px) {
           .lbl { display: none; }
           button { padding: 4px 7px; }
@@ -574,6 +582,7 @@ class OrbitariumCard extends HTMLElement {
               <button data-act="now" title="Back to live time"><ha-icon icon="mdi:clock-outline"></ha-icon><span class="lbl">Now</span></button>
               <span style="flex:1 1 auto"></span>
               <button class="icon" data-act="night" title="Night sky (dark background)"><ha-icon icon="mdi:weather-night"></ha-icon></button>
+              <button class="icon" data-act="horizon" title="Local horizon (trees, houses and hills)"><ha-icon icon="mdi:image-filter-hdr"></ha-icon></button>
               <button class="icon" data-act="zoomout" title="Zoom out"><ha-icon icon="mdi:magnify-minus-outline"></ha-icon></button>
               <button class="icon" data-act="zoomin" title="Zoom in"><ha-icon icon="mdi:magnify-plus-outline"></ha-icon></button>
               <button class="icon calibbtn" data-act="calib" title="Calibrate the camera against the stars"><ha-icon icon="mdi:crosshairs-gps"></ha-icon></button>
@@ -599,6 +608,7 @@ class OrbitariumCard extends HTMLElement {
       msg: root.querySelector(".msg"),
       full: root.querySelector('[data-act="full"]'),
       night: root.querySelector('[data-act="night"]'),
+      horizon: root.querySelector('[data-act="horizon"]'),
       eco: root.querySelector('[data-act="eco"]'),
     };
     this._els.title.textContent = this._config.title || "";
@@ -831,6 +841,7 @@ class OrbitariumCard extends HTMLElement {
     });
     this._propagateAll(this._simNow());
     this._renderChips();
+    this._updateControls();
     this._els.msg.textContent = "";
   }
 
@@ -1044,7 +1055,8 @@ class OrbitariumCard extends HTMLElement {
     if (!globe && this._config.show_planets !== false) this._drawSolarSystem(ctx, cam, obs, jd, sun, sunEnu, sunAlt, limMag, P);
 
     // ---------------- horizon + cardinals ----------------
-    if (!globe) this._drawHorizon(ctx, cam, P);
+    const local = this._localHorizon();
+    if (!globe && !local) this._drawHorizon(ctx, cam, P);
 
     // ---------------- next visible passes ----------------
     this._passes = this._cat && this._config.show_passes !== false ? this._upcomingPasses(simMs) : [];
@@ -1062,6 +1074,14 @@ class OrbitariumCard extends HTMLElement {
       visible = counts[1];
       this._lastAbove = above;
       this._lastVisible = visible;
+    }
+
+    // ---------------- local horizon ----------------
+    if (local) {
+      // in front of the whole sky, with the flat horizon and the cardinals on top
+      const project = (e, n, up, out) => this._project(e, n, up, cam, out);
+      drawLocalHorizon(ctx, local, project, { config: this._config, scale: cam.scale, sunAlt: skyAlt, ground: this._bg, width: this._w, height: this._h });
+      this._drawHorizon(ctx, cam, P);
     }
     this._lastSimMs = simMs;
     if (camMode) ctx.restore();
@@ -1751,6 +1771,11 @@ class OrbitariumCard extends HTMLElement {
   }
 
   // ------------------------------------------------------------- horizon
+
+  /** local horizon from the integration options, dome and horizon views only */
+  _localHorizon() {
+    return (this._showHorizon && ["dome", "horizon"].includes(this._view.mode) && this._cat?.horizon) || null;
+  }
 
   _drawHorizon(ctx, cam, P) {
     ctx.lineWidth = 1.2;
@@ -2930,6 +2955,13 @@ class OrbitariumCard extends HTMLElement {
       this._els.night.classList.toggle("on", !!this._forceNight);
       this._els.night.style.display = ["globe", "camera", "transit"].includes(this._view.mode) ? "none" : "";
     }
+    if (this._els.horizon) {
+      const show = !!this._cat?.horizon && ["dome", "horizon"].includes(this._view.mode);
+      this._els.horizon.classList.toggle("on", !!this._showHorizon);
+      this._els.horizon.style.display = show ? "" : "none";
+      // room for one more button on narrow cards
+      this._els.controls.classList.toggle("tight", show);
+    }
   }
 
   _onChip(ev) {
@@ -2981,6 +3013,9 @@ class OrbitariumCard extends HTMLElement {
     } else if (act === "night") {
       this._forceNight = !this._forceNight;
       this._bgDirty = true;
+      this._updateControls();
+    } else if (act === "horizon") {
+      this._showHorizon = !this._showHorizon;
       this._updateControls();
     } else if (act === "full") {
       if (document.fullscreenElement) document.exitFullscreen();
@@ -3135,6 +3170,8 @@ class OrbitariumCard extends HTMLElement {
   }
 
   _pick(x, y, radius) {
+    const local = this._localHorizon();
+    if (local && hiddenByHorizon(local, this._config, this._lastCam, x, y)) radius = 0;
     let best = null;
     let bestD = radius * radius;
     if (this._cat) {
@@ -3412,6 +3449,9 @@ class OrbitariumCardEditor extends HTMLElement {
           show_passes: "Next visible pass of tracked satellites as a path on the sky",
           screensaver: "Screensaver after minutes without touch (0 = off)",
           show_transits: "Show the next Sun or Moon transit (tap it for the map)",
+          show_horizon: "Local horizon (set it up in the integration options)",
+          horizon_color: "Colour of the local horizon (empty: like the ground)",
+          horizon_opacity: "Opacity of the local horizon in percent",
           camera: "Camera for the sky overlay (calibrate it on the card)",
           camera_refresh: "Camera picture refresh in seconds",
         })[s.name] || s.name;
@@ -3440,6 +3480,9 @@ class OrbitariumCardEditor extends HTMLElement {
       { name: "show_passes", selector: { boolean: {} } },
       { name: "screensaver", selector: { number: { min: 0, max: 60, step: 1, mode: "slider" } } },
       { name: "show_transits", selector: { boolean: {} } },
+      { name: "show_horizon", selector: { boolean: {} } },
+      { name: "horizon_color", selector: { color_rgb: {} } },
+      { name: "horizon_opacity", selector: { number: { min: 0, max: 100, step: 5, mode: "slider" } } },
       { name: "camera", selector: { entity: { domain: "camera" } } },
       { name: "camera_refresh", selector: { number: { min: 1, max: 60, step: 1, mode: "slider" } } },
       {
@@ -3458,7 +3501,9 @@ class OrbitariumCardEditor extends HTMLElement {
     ];
     this._form.data = {
       title: "Orbitarium", view: "dome", fps: 30, star_limit: 6, show_constellations: true,
-      show_labels: true, show_planets: true, show_ground: true, visible_only: false, satellite_icons: true, night_sky: false, show_passes: true, screensaver: 0, show_transits: true, camera_refresh: 2, performance: "auto", ...this._config,
+      show_labels: true, show_planets: true, show_ground: true, visible_only: false, satellite_icons: true, night_sky: false, show_passes: true, screensaver: 0, show_transits: true, show_horizon: true, horizon_opacity: 100, camera_refresh: 2, performance: "auto", ...this._config,
+      // the colour field of the form only knows [r, g, b]
+      ...(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(this._config.horizon_color) && { horizon_color: hexToRgb(this._config.horizon_color) }),
     };
     if (this._hass) this._form.hass = this._hass;
   }

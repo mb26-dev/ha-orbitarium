@@ -23,6 +23,7 @@ from .capture import CaptureManager, valid_camera_entity
 from .const import (
     CARD_FILE,
     CONF_GROUPS,
+    CONF_HORIZON,
     CONF_MIN_ELEVATION,
     CONF_TRACKED,
     CONF_TRANSIT_RADIUS,
@@ -41,6 +42,7 @@ from .const import (
 )
 from .coordinator import OrbitariumCoordinator
 from .data import OrbitariumData
+from .horizon import parse_horizon
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +87,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     min_el = float(options.get(CONF_MIN_ELEVATION, DEFAULT_MIN_ELEVATION))
     transit_radius = float(options.get(CONF_TRANSIT_RADIUS, DEFAULT_TRANSIT_RADIUS))
 
-    data = OrbitariumData(hass, groups, tracked)
+    data = OrbitariumData(hass, groups, tracked, parse_horizon(options.get(CONF_HORIZON)))
     await data.async_load()
 
     coordinator = OrbitariumCoordinator(hass, entry, data, min_el, transit_radius)

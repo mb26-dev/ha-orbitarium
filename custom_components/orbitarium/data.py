@@ -226,10 +226,13 @@ def process_sky_files(raw: dict[str, Any]) -> dict[str, Any]:
 class OrbitariumData:
     """Holds and refreshes the satellite catalogue and the sky catalogue."""
 
-    def __init__(self, hass: HomeAssistant, groups: list[str], tracked: list[int]) -> None:
+    def __init__(
+        self, hass: HomeAssistant, groups: list[str], tracked: list[int], horizon: list[list[float]]
+    ) -> None:
         self.hass = hass
         self.groups = [g for g, _, _ in SATELLITE_GROUPS if g in groups]
         self.tracked = tracked
+        self.horizon = horizon
         self._store_catalog: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY_CATALOG)
         self._store_sky: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY_SKY)
         self.group_rows: dict[str, list[list[Any]]] = {}
@@ -603,6 +606,7 @@ class OrbitariumData:
                 for k in group_keys
             ],
             "tracked": self.tracked,
+            "horizon": self.horizon,
             "sats": rows,
         }
         counts = {k: 0 for k in group_keys}

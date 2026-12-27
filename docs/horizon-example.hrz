@@ -1,0 +1,37 @@
+# Example of a local horizon (invented), azimuth and altitude in degrees
+# 0 = north, 90 = east, 180 = south, 270 = west
+0 9
+14 11
+22 17
+29 24
+35 26
+42 23
+49 15
+58 9
+74 7
+88 8
+# house with a gabled roof
+96 8
+96 21
+108 31
+120 21
+120 7
+136 5
+158 4
+176 6
+193 9
+210 8
+224 6
+# trees
+231 10
+236 22
+241 29
+247 32
+253 27
+258 30
+264 25
+270 13
+284 8
+303 10
+322 13
+341 11

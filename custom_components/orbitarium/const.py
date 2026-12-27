@@ -9,6 +9,7 @@ CONF_GROUPS = "groups"
 CONF_TRACKED = "tracked_satellites"
 CONF_MIN_ELEVATION = "min_elevation"
 CONF_TRANSIT_RADIUS = "transit_radius"
+CONF_HORIZON = "horizon"
 
 DEFAULT_GROUPS = ["stations", "visual", "starlink"]
 DEFAULT_TRACKED = "25544, 48274"
