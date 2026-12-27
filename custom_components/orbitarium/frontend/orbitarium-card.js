@@ -35,6 +35,7 @@ import {
 import { loadEarth, renderEarth } from "./orbitarium-earth.js?v=1.7.0b2";
 import { cleanCalibration, detectStars, fitCalibration, fovMax, pinholeFrame, pinholeProject } from "./orbitarium-camera.js?v=1.7.0b2";
 import { drawTransitMap, transitEvents, transitView } from "./orbitarium-transit.js?v=1.7.0b2";
+import { MARKER_SELECTOR, drawMarkers } from "./orbitarium-markers.js?v=1.7.0b2";
 
 const CARD_VERSION = "1.7.0b2";
 const GOLD = "#d4af37";
@@ -345,6 +346,7 @@ class OrbitariumCard extends HTMLElement {
       screensaver: 0,
       camera: null,
       camera_refresh: 2,
+      markers: null,
       show_transits: true,
       ...config,
     };
@@ -1064,6 +1066,19 @@ class OrbitariumCard extends HTMLElement {
       this._lastVisible = visible;
     }
     this._lastSimMs = simMs;
+
+    // ---------------- markers ----------------
+    if (!globe && this._config.markers) {
+      drawMarkers(ctx, this._config.markers, {
+        states: this._hass?.states || {},
+        obs,
+        precession: this._precFor(jd),
+        project: (e, n, up, out) => this._project(e, n, up, cam, out),
+        ground: this._config.show_ground !== false,
+        labels: this._showLabels,
+        width: this._w,
+      });
+    }
     if (camMode) ctx.restore();
 
     // ---------------- HUD ----------------
@@ -3382,7 +3397,12 @@ class OrbitariumCard extends HTMLElement {
 
 class OrbitariumCardEditor extends HTMLElement {
   setConfig(config) {
+    const own = config.markers === this._config?.markers;
     this._config = { ...config };
+    if (!own && Array.isArray(config.markers)) {
+      // the colour field of the form only knows [r, g, b]; a list coming back from the form stays as it is, a new one would move the cursor in a YAML field
+      this._config.markers = config.markers.map((m) => (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(m?.color) ? { ...m, color: hexToRgb(m.color) } : m));
+    }
     this._render();
   }
 
@@ -3414,6 +3434,7 @@ class OrbitariumCardEditor extends HTMLElement {
           show_transits: "Show the next Sun or Moon transit (tap it for the map)",
           camera: "Camera for the sky overlay (calibrate it on the card)",
           camera_refresh: "Camera picture refresh in seconds",
+          markers: "Markers (for example where a telescope points)",
         })[s.name] || s.name;
       this._form.addEventListener("value-changed", (ev) => {
         this._config = ev.detail.value;
@@ -3442,6 +3463,7 @@ class OrbitariumCardEditor extends HTMLElement {
       { name: "show_transits", selector: { boolean: {} } },
       { name: "camera", selector: { entity: { domain: "camera" } } },
       { name: "camera_refresh", selector: { number: { min: 1, max: 60, step: 1, mode: "slider" } } },
+      { name: "markers", selector: MARKER_SELECTOR },
       {
         name: "performance",
         selector: {
