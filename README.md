@@ -59,6 +59,7 @@ All screenshots use real orbital data from CelesTrak, seen from Ao Nang, Thailan
 - Satellite icons turned along their direction of flight: flat-panel Starlink style, ISS / Tiangong and a classic satellite for all others
 - Satellites that are **visible to the naked eye** (sunlit while your sky is dark) glow in their group colour, satellites in Earth's shadow are dimmed
 - Tap a satellite for name, NORAD id, elevation, azimuth, range, altitude, speed and status, plus its orbit track
+- **Markers** for directions from your entities, for example where your telescope points
 - Group filter with counts, "visible only" mode, labels on/off
 - Time travel: pause, fast forward up to 600x, reverse, back to live
 - Drag to look around, zoom buttons, pinch / mouse wheel zoom, fullscreen
@@ -154,6 +155,7 @@ performance: auto       # auto, full or eco (the leaf button overrides it per de
 show_transits: true     # next Sun or Moon transit in the top right corner
 camera: camera.garden   # camera for the sky overlay (optional)
 camera_refresh: 2       # seconds between camera pictures
+markers: []             # directions from entities, see Markers
 groups:                 # groups shown when the card opens (default: all loaded groups)
   - stations
   - starlink
@@ -186,6 +188,50 @@ The leaf button in the toolbar switches every Orbitarium card in this browser to
 | Faintest stars | `star_limit` | Magnitude 5 at most |
 
 With `performance: auto` (default) the card switches to eco by itself on touch devices with 4 CPU cores or less, on devices with 2 GB RAM or less, or when frames are clearly too slow. `full` and `eco` fix the mode. The leaf button always wins over this option.
+
+## Markers
+
+Markers show directions from your own entities on the sky: where a telescope, a camera or an antenna points, the next target or a park position. Add as many as you like in the card editor under **Markers**, or in YAML:
+
+<p align="center">
+  <img src="docs/images/markers.png" alt="Dome view with markers for a telescope, its target and the park position" width="80%">
+  <br><em>Markers: a telescope, its next target and the park position</em>
+</p>
+
+```yaml
+type: custom:orbitarium-card
+markers:
+  - name: Telescope
+    azimuth: sensor.telescope_azimuth
+    altitude: sensor.telescope_altitude
+  - name: Andromeda Galaxy
+    ra: 0.7123
+    dec: 41.269
+    j2000: true
+    shape: target
+  - name: Park position
+    azimuth: 0
+    altitude: 50
+    shape: park
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `name` | | Text beside the marker, follows the labels button |
+| `azimuth`, `altitude` | | Direction in degrees, 0 = north, 90 = east |
+| `ra`, `dec` | | Right ascension and declination, used when there is no azimuth and altitude |
+| `j2000` | `false` | `true` if `ra` and `dec` are J2000 coordinates, `false` for coordinates of date (JNow) |
+| `shape` | `reticle` | `reticle`, `target`, `frame`, `diamond`, `telescope`, `dish`, `pin` or `park` |
+| `color` | colour of the shape | For example `"#7fdcff"` |
+| `size` | `24` | Size in pixels |
+
+Every position value is an entity or a fixed number. Numbers and texts such as `38° 55' 17"` or `18h 59m 40.3s` both work. Right ascension is in hours, unless the value or its unit has a degree sign. The card editor only offers entities; use YAML for fixed numbers.
+
+A marker with a missing value (`unknown`, `unavailable`) or below the horizon is not drawn. The globe view has no markers.
+
+If the azimuth/altitude and the right ascension/declination of the same telescope show up in different places, compare the site location and the clock of the mount with Home Assistant.
+
+The list in the card editor needs Home Assistant 2025.7 or newer, older versions show a YAML field instead.
 
 ## Transits across the Sun and the Moon (beta)
 
