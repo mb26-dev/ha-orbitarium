@@ -8,19 +8,22 @@
           "groups": "Satellitengruppen",
           "tracked_satellites": "Überflugvorhersage für (NORAD-IDs, durch Komma getrennt)",
           "min_elevation": "Minimale Überflughöhe",
-          "transit_radius": "Transit-Suchradius"
+          "transit_radius": "Transit-Suchradius",
+          "horizon": "Eigener Horizont"
         },
         "data_description": {
           "groups": "Neue Starts zeigt alles, was in den letzten 30 Tagen gestartet ist, etwa frische Starlink-Züge, und legt einen Binärsensor 'Satellitenzug sichtbar' an. Raketenstufen und Weltraumschrott fügen ausgebrannte Raketenstufen und Trümmer hinzu (zusammen etwa 12.500 Objekte). Sie erscheinen als kleine Punkte; Schrott zählt nie als sichtbar.",
           "tracked_satellites": "25544 = ISS, 48274 = Tiangong, 20580 = Hubble. Jede ID bekommt einen Sensor 'nächster sichtbarer Überflug' und einen Binärsensor 'jetzt sichtbar'.",
           "min_elevation": "Überflüge, die niedriger über dem Horizont bleiben, werden ignoriert.",
-          "transit_radius": "Sonnen- und Mondtransits der verfolgten Satelliten werden gemeldet, wenn ihr Sichtbarkeitsstreifen näher als diese Entfernung an deinem Zuhause liegt."
+          "transit_radius": "Sonnen- und Mondtransits der verfolgten Satelliten werden gemeldet, wenn ihr Sichtbarkeitsstreifen näher als diese Entfernung an deinem Zuhause liegt.",
+          "horizon": "Bäume, Häuser und Hügel um dich herum, auf der Karte vor dem Himmel gezeichnet. Füge die Zeilen einer Horizontdatei aus N.I.N.A. oder Cartes du Ciel ein: je Zeile ein Paar 'Azimut Höhe' in Grad, 0 = Norden, 90 = Osten. Leer lassen für einen flachen Horizont."
         }
       }
     },
     "error": {
       "no_groups": "Wähle mindestens eine Satellitengruppe aus.",
-      "invalid_norad": "Gib numerische NORAD-Katalognummern ein, durch Kommas getrennt."
+      "invalid_norad": "Gib numerische NORAD-Katalognummern ein, durch Kommas getrennt.",
+      "invalid_horizon": "Jede Zeile des Horizonts braucht einen Azimut (0 bis 360) und eine Höhe in Grad, zum Beispiel '90 21.5'."
     },
     "abort": {
       "already_configured": "Orbitarium ist bereits eingerichtet.",
@@ -35,19 +38,22 @@
           "groups": "Satellitengruppen",
           "tracked_satellites": "Überflugvorhersage für (NORAD-IDs, durch Komma getrennt)",
           "min_elevation": "Minimale Überflughöhe",
-          "transit_radius": "Transit-Suchradius"
+          "transit_radius": "Transit-Suchradius",
+          "horizon": "Eigener Horizont"
         },
         "data_description": {
           "groups": "Neue Starts zeigt alles, was in den letzten 30 Tagen gestartet ist, etwa frische Starlink-Züge, und legt einen Binärsensor 'Satellitenzug sichtbar' an. Raketenstufen und Weltraumschrott fügen ausgebrannte Raketenstufen und Trümmer hinzu (zusammen etwa 12.500 Objekte). Sie erscheinen als kleine Punkte; Schrott zählt nie als sichtbar.",
           "tracked_satellites": "25544 = ISS, 48274 = Tiangong, 20580 = Hubble. Jede ID bekommt einen Sensor 'nächster sichtbarer Überflug' und einen Binärsensor 'jetzt sichtbar'.",
           "min_elevation": "Überflüge, die niedriger über dem Horizont bleiben, werden ignoriert.",
-          "transit_radius": "Sonnen- und Mondtransits der verfolgten Satelliten werden gemeldet, wenn ihr Sichtbarkeitsstreifen näher als diese Entfernung an deinem Zuhause liegt."
+          "transit_radius": "Sonnen- und Mondtransits der verfolgten Satelliten werden gemeldet, wenn ihr Sichtbarkeitsstreifen näher als diese Entfernung an deinem Zuhause liegt.",
+          "horizon": "Bäume, Häuser und Hügel um dich herum, auf der Karte vor dem Himmel gezeichnet. Füge die Zeilen einer Horizontdatei aus N.I.N.A. oder Cartes du Ciel ein: je Zeile ein Paar 'Azimut Höhe' in Grad, 0 = Norden, 90 = Osten. Leer lassen für einen flachen Horizont."
         }
       }
     },
     "error": {
       "no_groups": "Wähle mindestens eine Satellitengruppe aus.",
-      "invalid_norad": "Gib numerische NORAD-Katalognummern ein, durch Kommas getrennt."
+      "invalid_norad": "Gib numerische NORAD-Katalognummern ein, durch Kommas getrennt.",
+      "invalid_horizon": "Jede Zeile des Horizonts braucht einen Azimut (0 bis 360) und eine Höhe in Grad, zum Beispiel '90 21.5'."
     }
   },
   "entity": {

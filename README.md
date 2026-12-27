@@ -56,6 +56,7 @@ All screenshots use real orbital data from CelesTrak, seen from Ao Nang, Thailan
 - All satellites of the selected groups, moving in real time (SGP4 propagation, 30 fps by default)
 - Optional rocket bodies and space debris as small dots: see how crowded low Earth orbit really is
 - Optional *Recent launches* group: watch fresh Starlink trains a day after a launch
+- Your own **local horizon**: trees, houses and hills around you in front of the sky, from a horizon file
 - Satellite icons turned along their direction of flight: flat-panel Starlink style, ISS / Tiangong and a classic satellite for all others
 - Satellites that are **visible to the naked eye** (sunlit while your sky is dark) glow in their group colour, satellites in Earth's shadow are dimmed
 - Tap a satellite for name, NORAD id, elevation, azimuth, range, altitude, speed and status, plus its orbit track
@@ -120,6 +121,7 @@ All settings are done in the UI and can be changed later under **Configure**:
 | Satellite groups | Space stations, Brightest, Starlink | CelesTrak groups to load. Starlink alone has more than 11,000 satellites. Space stations also brings a separate **Station traffic** group: docked and visiting spacecraft and small satellites released from the ISS. **Rocket bodies** (about 2,200) and **Debris** (about 10,000) are off by default; debris never counts as visible. |
 | Pass predictions for | `25544, 48274` | NORAD ids that get a "next visible pass" sensor and a "visible now" binary sensor |
 | Minimum pass elevation | 10° | Lower passes are ignored |
+| Local horizon | empty | Trees, houses and hills around you, one `azimuth altitude` pair per line, see [Local horizon](#local-horizon) |
 
 Orbital data is refreshed every 12 hours and cached, so restarts do not download anything again. After a failed download (server error or rate limit) CelesTrak is not asked again for 6 hours, also across restarts; the attribute `next_download_attempt` on *Satellites tracked* shows when. The star catalogue and the NASA Earth images (about 3 MB) are downloaded once and then kept locally; the day image is renewed once a month.
 
@@ -152,6 +154,9 @@ show_passes: true       # next visible pass of tracked satellites as a path on t
 screensaver: 0          # minutes without touch before the screensaver tour starts (0 = off)
 performance: auto       # auto, full or eco (the leaf button overrides it per device)
 show_transits: true     # next Sun or Moon transit in the top right corner
+show_horizon: true      # local horizon from the integration options
+horizon_color: "#3d5a3a"  # fixed colour of the local horizon (default: like the ground)
+horizon_opacity: 100    # opacity of the local horizon in percent
 camera: camera.garden   # camera for the sky overlay (optional)
 camera_refresh: 2       # seconds between camera pictures
 groups:                 # groups shown when the card opens (default: all loaded groups)
@@ -166,6 +171,24 @@ longitude: 98.82
 The next naked-eye pass of every tracked satellite (ISS and Tiangong by default) within the next 12 hours is drawn as a golden arc on the dome and horizon views: a dot with name and time where it becomes visible, a diamond with elevation and time at its highest point and an arrow with the time where it fades into the Earth's shadow or sets. The part that is not visible to the eye is dashed. The top right corner shows the next pass in one line, for example `ISS 19:15 · NNW → SE · 67°`, and `ISS visible now · until 19:21` while it is up.
 
 The paths use the same data as the *next visible pass* sensors, so the card, the sensors and the pass alert blueprint always agree. Turn them off with `show_passes: false`.
+
+## Local horizon
+
+Trees, houses and hills hide a part of your sky. Orbitarium can draw them on the dome and horizon views, so you see at a glance what is really in view from your place.
+
+<p align="center">
+  <img src="docs/images/local-horizon.png" alt="Dome view with a local horizon: a house and trees in front of the sky" width="80%">
+  <br><em>Local horizon from the example file: a house in the east and trees in the west</em>
+</p>
+
+1. Open **Settings → Devices & services → Orbitarium → Configure**.
+2. Paste the lines of your horizon file into **Local horizon**. Files from N.I.N.A. and Cartes du Ciel work as they are: one `azimuth altitude` pair per line in degrees, 0 = north, 90 = east, `#` starts a comment. [docs/horizon-example.hrz](docs/horizon-example.hrz) is an example to try it out.
+
+The mountain button in the toolbar switches the local horizon on and off. Without a horizon the button is hidden and the card looks as before.
+
+By default the area has the colour of the ground, by day and by night. `horizon_color` sets a fixed colour, and with `horizon_opacity` below 100 you still see and tap what is behind it. With `show_ground: false` only the outline is drawn.
+
+The local horizon is a display feature: the pass sensors and *Satellites visible now* still use their fixed minimum elevation.
 
 ## Screensaver
 
